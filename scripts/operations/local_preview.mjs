@@ -4,6 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
 const root = path.resolve(import.meta.dirname, '../..');
 const args = process.argv.slice(2);
 const modulePath = args[0];
@@ -48,8 +49,33 @@ async function query(params) {
   return { ...result.rows[0].payload, filters:f, precision:'aggregated_1km_cells', timezone:'America/Los_Angeles' };
 }
 const reports=[];
+const comparisonReports=[];
 for (const id of ['', '2006','1003','1002','4021']) {
   const data = await query(new URLSearchParams({provider_id:id}));
+  const comparison = data.demand_comparison;
+  for (const c of comparison.coverage) {
+    const source = Object.keys(names).find(s => names[s][0] === c.provider_id);
+    const records = rows.filter(r => r.source === source);
+    if (id) assert.equal(records.length,comparison.origin_total);
+    assert.ok(c.months > 0);
+  }
+  assert.equal(comparison.origin_total,data.summary.records);
+  assert.equal(comparison.destination_total,data.summary.records);
+  if (id) {
+    const source = Object.keys(names).find(s => String(names[s][0]) === id);
+    const selected = rows.filter(r => r.source === source);
+    for (const city of comparison.cities) {
+      for (const [kind,key] of [['origin','origin_total'],['destination','destination_total']]) {
+        assert.equal(city[key],selected.filter(r=>r[kind+'_city']===city.city && r[kind+'_lat']===city.lat && r[kind+'_lng']===city.lng).length,'City counts must match source endpoint fields');
+      }
+    }
+    assert.ok(Math.abs(comparison.origins-data.summary.records/comparison.coverage[0].months)<1e-6);
+    const other = await query(new URLSearchParams({provider_id:id,mode:'destinations'}));
+    assert.deepEqual(other.demand_comparison,comparison,'Mode must not change comparison inputs or shared scale');
+  }
+  comparisonReports.push({provider:id||'all',coverage:comparison.coverage,comparison_cells:comparison.cells.length,comparable_cells:comparison.cells.filter(c=>c.comparable).length,
+    origin_monthly:comparison.origins,destination_monthly:comparison.destinations,
+    largest_city_differences:[...comparison.cities].sort((a,b)=>Math.abs(b.origins-b.destinations)-Math.abs(a.origins-a.destinations)).slice(0,3)});
   reports.push({provider:id||'all',records:data.summary.records,spatial:data.spatial_analysis.cells.length,
     geocoded:data.spatial_analysis.geocoded_events,displayed:data.spatial_analysis.displayed_events,
     departure:data.record_analysis.departure.n,travel:data.record_analysis.travel.n,pairs:data.paired_analysis.selected_pairs});
@@ -77,10 +103,38 @@ for (const [x,total,locations] of [[-10000,19,5],[-10001,20,4],[-10002,20,5]]) {
 }
 const threshold=await query(new URLSearchParams({provider_id:'4021',mode:'origins'}));
 if(threshold.spatial_analysis.cells.length!==1 || threshold.spatial_analysis.cells[0].count!==20) throw new Error('Privacy threshold boundary failed');
+assert.equal(threshold.demand_comparison.cells.length,1);
+assert.equal(threshold.demand_comparison.cells[0].comparable,false,'Missing destination must not be treated as zero');
+assert.ok(Math.abs(threshold.demand_comparison.coverage[0].months-1/31)<1e-10);
+assert.ok(Math.abs(threshold.demand_comparison.cells[0].origins-620)<1e-6,'Round counts before monthly normalization');
 const subset=await query(new URLSearchParams({provider_id:'4021',mode:'origins',status:'B'}));
 if(subset.spatial_analysis.cells.length!==0) throw new Error('Filter subsets bypassed privacy suppression');
+assert.equal(subset.demand_comparison.cells.length,0);
+assert.deepEqual(subset.demand_comparison.coverage,threshold.demand_comparison.coverage,'Status must not shrink the denominator');
+// Unequal reporting periods: average each provider before combining.
+await db.exec(`UPDATE optimat.operation_imports SET date_to='2025-12-31' WHERE id='threshold-test';
+  INSERT INTO optimat.operation_imports(id,source,filename,file_sha256,parser_version,provider_id,row_count,date_from,date_to,active,quality_report)
+  VALUES('monthly-test','TDT','synthetic','test','test',1002,1,'2025-07-01','2025-09-30',true,'{}');
+  INSERT INTO optimat.operation_trips(import_id,source_row,service_date) VALUES('monthly-test',2,'2025-07-01');`);
+const monthly=await query(new URLSearchParams());
+assert.ok(Math.abs(monthly.demand_comparison.origins-(59/6+1/3))<1e-9);
+const partial=await query(new URLSearchParams({date_from:'2025-07-01',date_to:'2025-07-15'}));
+assert.ok(partial.demand_comparison.coverage.every(c=>Math.abs(c.months-15/31)<1e-9));
+const outside=await query(new URLSearchParams({date_from:'2030-01-01'}));
+assert.equal(outside.demand_comparison.origins,0);
+assert.equal(outside.demand_comparison.coverage.length,0);
+await db.exec(`INSERT INTO optimat.operation_spatial_cells
+  SELECT import_id,source_row,'destinations',cell_x,cell_y,location_key,precision
+  FROM optimat.operation_spatial_cells WHERE import_id='threshold-test' AND cell_x=-10002;`);
+const matched=await query(new URLSearchParams());
+assert.equal(matched.demand_comparison.cells[0].comparable,true,'Both safe sides can be compared');
+await db.exec(`INSERT INTO optimat.operation_spatial_cells
+  VALUES('monthly-test',2,'origins',-10002,4000,'sparse','census_street_interpolation');`);
+const withheld=await query(new URLSearchParams());
+assert.equal(withheld.demand_comparison.cells[0].comparable,false,'A suppressed provider must not disappear into a false zero');
 await db.exec('ROLLBACK');
 await fs.writeFile(path.join(output,'verification.json'),JSON.stringify(reports,null,2));
+await fs.writeFile(path.join(output,'monthly-verification.json'),JSON.stringify(comparisonReports,null,2));
 console.log(JSON.stringify(reports));
 if (args.includes('--verify-only')) { await db.close(); process.exit(0); }
 const server=http.createServer(async(req,res)=>{

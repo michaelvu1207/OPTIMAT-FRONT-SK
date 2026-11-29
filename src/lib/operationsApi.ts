@@ -20,6 +20,7 @@ export interface PairedAnalysis {
   events: { total: number; mapped: number; unmapped: number };
 }
 export interface OperationsResult {
+  demand_comparison?: DemandComparison;
   spatial_analysis?: {
     cell_size_m: number; minimum_events: number; minimum_locations: number;
     geocoded_events: number; displayed_events: number; total_events: number;
@@ -42,6 +43,14 @@ export interface OperationsResult {
   hourly: { hour: number; count: number }[];
   trips: { id: string; source_row: number; date: string; provider_id: number; provider_name: string; origin_city: string | null; destination_city: string | null; pickup_time: string | null; dropoff_time: string | null; status: string | null; origin_mapped: boolean; destination_mapped: boolean }[];
   precision: string; timezone: string;
+}
+
+export interface DemandComparison {
+  coverage: { provider_id: number; provider_name: string; date_from: string; date_to: string; days: number; months: number }[];
+  cities: { city: string; lat: number; lng: number; origins: number; destinations: number; origin_total: number; destination_total: number }[];
+  cells: { lat: number; lng: number; origins: number; destinations: number; comparable: boolean }[];
+  origins: number; destinations: number; origin_total: number; destination_total: number;
+  origin_geocoded: number; destination_geocoded: number;
 }
 
 export async function getOperations(filters: OperationsFilters, signal?: AbortSignal) {

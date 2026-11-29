@@ -3,6 +3,7 @@
   import PageShell from '$lib/components/PageShell.svelte';
   import OperationsDemandMap from '../components/OperationsDemandMap.svelte';
   import OperationsHeatMap from '../components/OperationsHeatMap.svelte';
+  import DemandComparison from '../components/DemandComparison.svelte';
   import PairedTripAnalysis from '../components/PairedTripAnalysis.svelte';
   import RecordActivityCharts from '../components/RecordActivityCharts.svelte';
   import { providerPortalNavItems } from '$lib/providerPortalNav';
@@ -112,7 +113,7 @@
     <section class="visuals" aria-label="Demand map and service summary">
       <div class="map-panel">
         {#if data?.spatial_analysis && mapStyle === 'heat' && locationView === 'endpoints'}
-          <OperationsHeatMap analysis={data.spatial_analysis} {points} {focusedCity} />
+          <OperationsHeatMap analysis={data.spatial_analysis} comparison={data.demand_comparison} {points} {focusedCity} {mode} onmode={setMode} />
         {:else if data && points.length}
           <OperationsDemandMap {points} {focusedCity} paired={locationView === 'paired'} />
         {:else}
@@ -123,6 +124,7 @@
         {/if}
       </div>
       <div class="summary">
+        {#if data?.demand_comparison}<DemandComparison analysis={data.demand_comparison} />{/if}
         <div class="section-heading"><h2>Service summary</h2><span>{data?.summary.date_from ?? '—'} to {data?.summary.date_to ?? '—'}</span></div>
         <p class="note">Displayed: {displayedWindow} America/Los_Angeles · Status {applied.status || 'all raw codes'} · {applied.mode ?? 'combined'}</p>
         {#if locationView === 'paired'}<p class="note">These summary cards cover raw trip records. The paired map and five charts use only validated round trips.</p>{/if}
@@ -176,9 +178,9 @@
           <option value="endpoints">All trip endpoints</option>
           <option value="paired" disabled={!data?.paired_analysis}>Paired home & activity</option>
         </select></label>
-        {#if locationView === 'endpoints'}<div class="layers" aria-label="Map layer">{#each modes as item}
+        {#if locationView === 'endpoints' && mapStyle === 'counts'}<div class="layers" aria-label="Map layer">{#each modes as item}
           <button type="button" aria-pressed={mode === item.value} class:active={mode === item.value} onclick={() => setMode(item.value)}>{item.label}</button>
-        {/each}</div>{:else}
+        {/each}</div>{:else if locationView === 'paired'}
           <p class="note">Blue: inferred home. Orange: activity. Each selected round trip contributes two home and two activity endpoint events. Counts are events, not unique homes or people. The whole pair stays together in an hour selection.</p>
           {#if data?.paired_analysis}<p class="note">Paired map: {count(data.paired_analysis.events.mapped)} mapped · {count(data.paired_analysis.events.unmapped)} unmapped endpoint events.</p>{/if}
         {/if}
