@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { base } from '$app/paths';
   import PageShell from '$lib/components/PageShell.svelte';
 </script>
 
@@ -24,6 +25,41 @@
       <p class="text-sm text-muted-foreground leading-6">
         OPTIMAT does not replace existing transportation or ride booking services. Instead, it improves how information about those services is shared and accessed.
       </p>
+    </section>
+
+    <section class="space-y-4" aria-labelledby="rider-assistant-overview">
+      <h3 id="rider-assistant-overview" class="text-xl font-semibold">How the OPTIMAT rider assistant works</h3>
+      <p class="text-base text-muted-foreground leading-7">
+        Share your trip needs. OPTIMAT uses transportation provider information to find possible services,
+        check whether you may qualify, and explain how to contact providers and arrange a ride.
+      </p>
+      <figure class="space-y-3">
+        <img
+          src={`${base}/optimat-product-overview-en-v2.png`}
+          alt="Process diagram connecting the rider, OPTIMAT chatbot, language model, and service information database."
+          aria-describedby="rider-assistant-diagram-summary"
+          width="1742"
+          height="1018"
+          class="block h-auto w-full rounded-lg border border-border/60 bg-white"
+        />
+        <figcaption class="space-y-2 text-base leading-7">
+          <p id="rider-assistant-diagram-summary" class="text-muted-foreground">
+            The rider shares trip details and answers follow-up questions. The chatbot coordinates the conversation,
+            using a language model to understand questions and explain results, and a service information database
+            to check service areas, hours, eligibility rules, and booking requirements. It returns possible options
+            and next steps. Providers make the final eligibility decision; contact them directly to book.
+            OPTIMAT does not book rides or confirm reservations.
+          </p>
+          <a
+            href={`${base}/optimat-product-overview-en-v2.png`}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex min-h-11 items-center rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
+          >
+            View full-size diagram<span class="sr-only"> (opens in a new tab)</span>
+          </a>
+        </figcaption>
+      </figure>
     </section>
 
     <section class="space-y-3">
