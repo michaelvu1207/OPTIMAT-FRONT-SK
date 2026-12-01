@@ -3,6 +3,7 @@
   import PageShell from '$lib/components/PageShell.svelte';
   import OperationsDemandMap from '../components/OperationsDemandMap.svelte';
   import OperationsHeatMap from '../components/OperationsHeatMap.svelte';
+  import HomeActivityHeatMaps from '../components/HomeActivityHeatMaps.svelte';
   import DemandComparison from '../components/DemandComparison.svelte';
   import PairedTripAnalysis from '../components/PairedTripAnalysis.svelte';
   import RecordActivityCharts from '../components/RecordActivityCharts.svelte';
@@ -27,7 +28,7 @@
   let requestId = 0;
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let focusedCity = '';
-  let locationView: 'endpoints' | 'paired' = 'endpoints';
+  let locationView: 'endpoints' | 'paired' | 'home' = import.meta.env.DEV && import.meta.env.VITE_OPERATIONS_PREVIEW === '1' ? 'home' : 'endpoints';
   let mapStyle: 'heat' | 'counts' = 'heat';
   const count = (value: number) => value.toLocaleString('en-US');
   const clock = (value: string | null) => value?.slice(0, 5) ?? 'Unknown time';
@@ -111,6 +112,9 @@
 <PageShell title="Universal Service Dashboard" description="Agency operational records · Demand and service activity" appMode={true} navItems={providerPortalNavItems}>
   <div class="operations">
     <section class="visuals" aria-label="Demand map and service summary">
+      {#if locationView === 'home' && data?.home_activity && data?.spatial_analysis}
+        <HomeActivityHeatMaps analysis={data.home_activity} spatial={data.spatial_analysis} />
+      {:else}
       <div class="map-panel">
         {#if data?.spatial_analysis && mapStyle === 'heat' && locationView === 'endpoints'}
           <OperationsHeatMap analysis={data.spatial_analysis} comparison={data.demand_comparison} {points} {focusedCity} {mode} onmode={setMode} />
@@ -123,8 +127,10 @@
           </div>
         {/if}
       </div>
+      {/if}
       <div class="summary">
-        {#if data?.demand_comparison}<DemandComparison analysis={data.demand_comparison} />{/if}
+        {#if locationView !== 'home' && data?.demand_comparison}<DemandComparison analysis={data.demand_comparison} />{/if}
+        {#if locationView === 'home'}<p class="note">The service summary and charts below cover all selected source records. Home/activity classification coverage is reported above the two maps.</p>{/if}
         <div class="section-heading"><h2>Service summary</h2><span>{data?.summary.date_from ?? '—'} to {data?.summary.date_to ?? '—'}</span></div>
         <p class="note">Displayed: {displayedWindow} America/Los_Angeles · Status {applied.status || 'all raw codes'} · {applied.mode ?? 'combined'}</p>
         {#if locationView === 'paired'}<p class="note">These summary cards cover raw trip records. The paired map and five charts use only validated round trips.</p>{/if}
@@ -169,12 +175,13 @@
           {#each statusOptions as code}<option value={code}>{code}</option>{/each}
         </select></label>
         <p class="note">Status meanings are not assumed. These totals describe source records, not verified completed rides.</p>
-        <label>Map display<select bind:value={mapStyle}>
+        <label>Map display<select bind:value={mapStyle} disabled={locationView === 'home'}>
           <option value="heat" disabled={!data?.spatial_analysis || locationView === 'paired'}>Continuous heatmap · Address-based coverage</option>
           <option value="counts">City event counts</option>
         </select></label>
         {#if locationView === 'paired'}<p class="note">Paired locations currently use city counts.</p>{/if}
         <label>Map locations<select bind:value={locationView} onchange={() => focusedCity = ''}>
+          {#if data?.home_activity}<option value="home">Inferred home and activity locations</option>{/if}
           <option value="endpoints">All trip endpoints</option>
           <option value="paired" disabled={!data?.paired_analysis}>Paired home & activity</option>
         </select></label>
@@ -198,12 +205,12 @@
             {#if item.time_note}<p class="note">{item.time_note}</p>{/if}
           {/each}
         </div>
-        <section class="areas"><h2>Area activity</h2>
+        {#if locationView !== 'home'}<section class="areas"><h2>Area activity</h2>
           {#each points as point}
             <button type="button" class:focused={focusedCity === point.city} onclick={() => { focusedCity = focusedCity === point.city ? '' : point.city; }}><span>{point.city}</span><strong>{count(point.count)} events</strong></button>
           {/each}
           {#if !points.length}<p class="note">No mapped areas match this selection.</p>{/if}
-        </section>
+        </section>{/if}
         <section class="records">
           <div class="section-heading"><h2>Service records</h2><span>{count(data.summary.records)} matching</span></div>
           <div class="pagination">

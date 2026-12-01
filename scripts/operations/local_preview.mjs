@@ -5,6 +5,7 @@ import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
+import { verifyHomeActivity } from './verify_home_activity.mjs';
 const root = path.resolve(import.meta.dirname, '../..');
 const args = process.argv.slice(2);
 const modulePath = args[0];
@@ -23,6 +24,8 @@ for (const [id,name] of Object.values(names)) await db.query('INSERT INTO optima
 for (const file of ['0005_link_operations.sql','0006_agency_operations.sql','0007_operation_spatial_cells.sql']) {
   await db.exec(await fs.readFile(path.join(root,'infra/migrations',file),'utf8'));
 }
+await verifyHomeActivity(db,query);
+if (args.includes('--home-only')) { await db.close(); process.exit(0); }
 const rows = (await fs.readFile(path.join(output,'records.ndjson'),'utf8')).trim().split('\n').map(JSON.parse);
 for (const source of Object.keys(names)) {
   const selected = rows.filter(r => r.source === source);
@@ -50,9 +53,16 @@ async function query(params) {
 }
 const reports=[];
 const comparisonReports=[];
+const homeReports=[];
 for (const id of ['', '2006','1003','1002','4021']) {
   const data = await query(new URLSearchParams({provider_id:id}));
   const comparison = data.demand_comparison;
+  const home=data.home_activity;
+  assert.equal(home.quality.records,home.quality.classified+home.quality.no_home_evidence+home.quality.unresolved_endpoints);
+  assert.equal(home.origin_total,home.quality.classified);
+  assert.equal(home.destination_total,home.quality.classified);
+  assert.ok(!/client_id|source_row|home_key|address|location_key/.test(JSON.stringify(home)));
+  homeReports.push({provider:id||'all',...home.quality,home_geocoded:home.origin_geocoded,activity_geocoded:home.destination_geocoded,cells:home.cells.length});
   for (const c of comparison.coverage) {
     const source = Object.keys(names).find(s => names[s][0] === c.provider_id);
     const records = rows.filter(r => r.source === source);
@@ -85,6 +95,8 @@ for (const id of ['', '2006','1003','1002','4021']) {
   const serialized = JSON.stringify(data.spatial_analysis);
   if (/location_key|source_row|address|client_id/.test(serialized)) throw new Error('Private fields leaked');
 }
+await fs.writeFile(path.join(output,'home-activity-verification.json'),JSON.stringify(homeReports,null,2));
+console.log(JSON.stringify(homeReports));
 const sparse=await query(new URLSearchParams({provider_id:'4021',hour_from:'8',hour_to:'9'}));
 if(sparse.summary.records!==0 || sparse.spatial_analysis.cells.length) throw new Error('Missing times must not enter hourly filters');
 const empty=await query(new URLSearchParams({date_from:'2030-01-01'}));

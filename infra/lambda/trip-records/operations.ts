@@ -1,3 +1,4 @@
+import { HOME_CTES, HOME_PAYLOAD } from './home-activity.js';
 import { errorResponse, jsonResponse, type ParsedRequest } from '../_shared/adapter.js';
 import { queryRows } from '../_shared/db.js';
 import { PAIRED_CTES, PAIRED_PAYLOAD, PAIR_SOURCE_COLUMNS } from './paired-analysis.js';
@@ -66,7 +67,7 @@ export const OPERATIONS_SQL = `WITH allowed AS MATERIALIZED (
   UNION ALL
   SELECT destination_city, destination_lat, destination_lng, dropoff_arrive_time, 'destinations'
     FROM filtered WHERE $7 IN ('combined','destinations') AND destination_in_window
-), ${RECORD_ANALYSIS_CTES}, ${SPATIAL_CTES}, ${COMPARISON_CTES}, points AS (
+), ${RECORD_ANALYSIS_CTES}, ${SPATIAL_CTES}, ${COMPARISON_CTES}, ${HOME_CTES}, points AS (
   SELECT city, lat, lng, count(*)::integer AS count FROM events
   WHERE lat IS NOT NULL AND lng IS NOT NULL GROUP BY city,lat,lng
 ), hours AS (
@@ -81,6 +82,7 @@ export const OPERATIONS_SQL = `WITH allowed AS MATERIALIZED (
   FROM filtered ORDER BY service_date, pickup_depart_time NULLS LAST, import_id, source_row LIMIT $8 OFFSET $9
 )
 SELECT jsonb_build_object(
+  'home_activity', ${HOME_PAYLOAD},
   'demand_comparison', ${COMPARISON_PAYLOAD},
   'spatial_analysis', ${SPATIAL_PAYLOAD},
   'record_analysis', ${RECORD_ANALYSIS_PAYLOAD},

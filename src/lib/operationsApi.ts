@@ -20,6 +20,7 @@ export interface PairedAnalysis {
   events: { total: number; mapped: number; unmapped: number };
 }
 export interface OperationsResult {
+  home_activity?: DemandComparison & { quality: { records: number; classified: number; outbound: number; return: number; no_home_evidence: number; unresolved_endpoints: number; profiles: number } };
   demand_comparison?: DemandComparison;
   spatial_analysis?: {
     cell_size_m: number; minimum_events: number; minimum_locations: number;

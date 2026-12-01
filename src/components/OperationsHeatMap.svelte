@@ -11,6 +11,9 @@
   export let comparison: DemandComparison | undefined = undefined;
   export let mode: OperationsMode = 'combined';
   export let onmode: (mode: OperationsMode) => void = () => {};
+  export let role: 'home' | 'activity' | undefined = undefined;
+  export let view: {lat: number; lng: number; zoom: number} | undefined = undefined;
+  export let onview: (view: {lat: number; lng: number; zoom: number}) => void = () => {};
   let difference = false;
   const format = (n: number) => (Math.round(n) || 0).toLocaleString('en-US');
   const modes: {value: OperationsMode; label: string}[] = [{value:'combined',label:'Both'},{value:'origins',label:'Origins'},{value:'destinations',label:'Destinations'}];
@@ -27,6 +30,7 @@
   let canvas: HTMLCanvasElement;
   let map: LeafletMap | undefined;
   let frame = 0;
+  $: if (map && view && (Math.abs(map.getCenter().lat-view.lat)>0.000001 || Math.abs(map.getCenter().lng-view.lng)>0.000001 || map.getZoom()!==view.zoom)) map.setView([view.lat,view.lng],view.zoom,{animate:false});
   $: levels = buildOperationClusters(monthlyPoints);
   $: if (map && markers && leaflet) { comparison; mode; difference; renderCounts(levels, showCounts); }
   $: if (map && focusedCity) focusCity(focusedCity);
@@ -48,7 +52,7 @@
       const label = comparison ? format(group.members.reduce((sum,p) => sum + monthlyValue(p.city),0)) : group.count.toLocaleString('en-US');
       const badge = document.createElement('span');
       badge.className = 'city-count'; badge.textContent = label;
-      const description = `${label} ${comparison ? 'monthly average city endpoints' : 'city endpoint events'}${difference ? ' (origins minus destinations)' : ''}. Select to zoom and view counts.`;
+      const description = `${label} ${role ? 'monthly record contributions at '+role+' locations' : comparison ? 'monthly average city endpoints' : 'city endpoint events'}${difference ? ' (origins minus destinations)' : ''}. Select to zoom and view counts.`;
       const marker = leaflet.marker([group.lat,group.lng], {
         icon: leaflet.divIcon({className:'city-count-marker',html:badge,iconSize:[60,60],iconAnchor:[30,30]}),
         title:description,alt:description,keyboard:true
@@ -64,7 +68,7 @@
         }
         map.setView([group.lat,group.lng],Math.min(13,Math.max(zoom,12)));
         const content = document.createElement('div');
-        const heading = document.createElement('strong'); heading.textContent = comparison ? 'Monthly average city endpoints' : 'City endpoint counts'; content.append(heading);
+        const heading = document.createElement('strong'); heading.textContent = role ? 'Monthly record contributions at '+role+' locations' : comparison ? 'Monthly average city endpoints' : 'City endpoint counts'; content.append(heading);
         for (const p of group.members) {
           const row = document.createElement('div'); row.textContent = `${p.city}: ${comparison ? format(monthlyValue(p.city)) + '/month; ' : ''}${p.count.toLocaleString('en-US')} total selected endpoints`; content.append(row);
         }
@@ -111,10 +115,11 @@
       const pane = map.createPane('demandHeat'); pane.style.zIndex = '350'; pane.style.pointerEvents = 'none'; pane.appendChild(canvas);
       L.tileLayer(DEFAULT_MAP_STYLE.url, { attribution: DEFAULT_MAP_STYLE.attribution, maxZoom: 13 }).addTo(map);
       markers = L.layerGroup().addTo(map);
-      const bounds = [...analysis.cells,...points];
+      const bounds = role && comparison ? [...comparison.cells,...points] : [...analysis.cells,...points];
       if (bounds.length) map.fitBounds(L.latLngBounds(bounds.map(p => [p.lat,p.lng])), { padding: [40,40], maxZoom: 11 });
       map.on('move zoom resize', schedule);
       map.on('zoomend', () => renderCounts(levels,showCounts));
+      map.on('moveend', () => { if(map) onview({...map.getCenter(),zoom:map.getZoom()}); });
       renderCounts(levels,showCounts);
       if (focusedCity) focusCity(focusedCity);
       observer = new ResizeObserver(() => { map?.invalidateSize(); schedule(); });
@@ -129,11 +134,11 @@
   <canvas bind:this={canvas} aria-label={difference ? 'Monthly origin minus destination intensity: blue for more destinations, orange for more origins' : 'Continuous monthly endpoint intensity, from lower blue to higher red'}></canvas>
   <div class="map-controls">
     <label><input type="checkbox" bind:checked={showCounts} /> Show numbers on the map</label>
-    <div class="modes">{#each modes as item}<button type="button" class:active={!difference && mode === item.value} aria-pressed={!difference && mode === item.value} onclick={() => { difference=false; onmode(item.value); }}>{item.label}</button>{/each}</div>
-    {#if comparison}<button type="button" class:active={difference} aria-pressed={difference} onclick={() => difference = !difference}>Origins − destinations</button>{/if}
+    {#if !role}<div class="modes">{#each modes as item}<button type="button" class:active={!difference && mode === item.value} aria-pressed={!difference && mode === item.value} onclick={() => { difference=false; onmode(item.value); }}>{item.label}</button>{/each}</div>
+    {#if comparison}<button type="button" class:active={difference} aria-pressed={difference} onclick={() => difference = !difference}>Origins − destinations</button>{/if}{/if}
   </div>
   {#if !cells.length}<div class="empty">{difference ? 'Insufficient data for a spatial comparison. Neither missing nor withheld values are treated as zero.' : 'No address-based cells meet the privacy thresholds. City numbers remain available.'}</div>{/if}
-  <div class="legend"><strong>{difference ? 'Origins − destinations' : modes.find(m => m.value === mode)?.label} · {comparison ? 'Monthly average' : 'Total endpoints'}</strong><div class="gradient" class:diverging={difference}></div><div class="ends"><span>{difference ? 'More destinations' : 'Lower'}</span><span>{difference ? 'More origins' : 'Higher'}</span></div>{#if difference}<small>Symmetric net scale: −{format(reference)} to +{format(reference)} weighted endpoints/month</small>{/if}<small>Numbers: city {difference ? 'net monthly endpoints' : comparison ? 'endpoints/month' : 'endpoint totals'} · Click to zoom</small><details><summary>Coverage and precision</summary><small>1 km cells · 1 km smoothing · {difference ? 'Separate symmetric scale for net differences' : 'Shared endpoint color scale'}; changes with filters. Maximum reference: {format(reference)} weighted endpoints/month.</small><small>Difference: only cells with both sides publishable for every contributing provider. Blank areas may be balanced or have insufficient data.</small><small>City numbers include events outside heatmap coverage. Heat weights rounded down before averaging.</small></details></div>
+  <div class="legend"><strong>{role ? role === 'home' ? 'Inferred homes' : 'Inferred activities' : difference ? 'Origins − destinations' : modes.find(m => m.value === mode)?.label} · {comparison ? 'Monthly average' : 'Total endpoints'}</strong><div class="gradient" class:diverging={difference}></div><div class="ends"><span>{difference ? 'More destinations' : 'Lower'}</span><span>{difference ? 'More origins' : 'Higher'}</span></div>{#if difference}<small>Symmetric net scale: −{format(reference)} to +{format(reference)} weighted endpoints/month</small>{/if}<small>Numbers: city {role ? 'record contributions/month' : difference ? 'net monthly endpoints' : comparison ? 'endpoints/month' : 'endpoint totals'} · Click to zoom</small><details><summary>Coverage and precision</summary><small>1 km cells · 1 km smoothing · {difference ? 'Separate symmetric scale for net differences' : 'Shared endpoint color scale'}; changes with filters. Maximum reference: {format(reference)} weighted endpoints/month.</small><small>Difference: only cells with both sides publishable for every contributing provider. Blank areas may be balanced or have insufficient data.</small><small>City numbers include events outside heatmap coverage. Heat weights rounded down before averaging.</small></details></div>
 </div>
 
 <style>
