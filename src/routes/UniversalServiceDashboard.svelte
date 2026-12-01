@@ -10,6 +10,8 @@
   import { providerPortalNavItems } from '$lib/providerPortalNav';
   import { getOperations, type OperationsResult, type OperationsMode, type OperationsFilters } from '$lib/operationsApi';
 
+  export let review = false;
+
   let data: OperationsResult | null = null;
   let providerOptions: OperationsResult['imports'] = [];
   let statusOptions: string[] = [];
@@ -28,7 +30,7 @@
   let requestId = 0;
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   let focusedCity = '';
-  let locationView: 'endpoints' | 'paired' | 'home' = import.meta.env.DEV && import.meta.env.VITE_OPERATIONS_PREVIEW === '1' ? 'home' : 'endpoints';
+  let locationView: 'endpoints' | 'paired' | 'home' = review ? 'home' : 'endpoints';
   let mapStyle: 'heat' | 'counts' = 'heat';
   const count = (value: number) => value.toLocaleString('en-US');
   const clock = (value: string | null) => value?.slice(0, 5) ?? 'Unknown time';
@@ -109,28 +111,36 @@
   $: displayedWindow = `${String(applied.hour_from ?? '0').padStart(2, '0')}:00–${String(applied.hour_to ?? '24').padStart(2, '0')}:00`;
 </script>
 
-<PageShell title="Universal Service Dashboard" description="Agency operational records · Demand and service activity" appMode={true} navItems={providerPortalNavItems}>
+<PageShell title={review ? 'Home & Activity Review' : 'Universal Service Dashboard'} description={review ? 'Review version · Inferred location roles' : 'Agency operational records · Demand and service activity'} appMode={true} navItems={providerPortalNavItems}>
   <div class="operations">
     <section class="visuals" aria-label="Demand map and service summary">
+      <div class="view-navigation">
+        {#if review}
+          <strong>Review version</strong><span>Inferred home and activity locations. Classification coverage is limited.</span>
+          <a href="#/provider-portal/universal-service-dashboard">View original Universal Dashboard</a>
+        {:else}
+          <span>Original view: trip departure and arrival locations.</span>
+          <a href="#/provider-portal/home-activity-review">Compare home and activity review</a>
+        {/if}
+      </div>
       {#if locationView === 'home' && data?.home_activity && data?.spatial_analysis}
         <HomeActivityHeatMaps analysis={data.home_activity} spatial={data.spatial_analysis} />
       {:else}
       <div class="map-panel">
         {#if data?.spatial_analysis && mapStyle === 'heat' && locationView === 'endpoints'}
           <OperationsHeatMap analysis={data.spatial_analysis} comparison={data.demand_comparison} {points} {focusedCity} {mode} onmode={setMode} />
-        {:else if data && points.length}
+        {:else if !review && data && points.length}
           <OperationsDemandMap {points} {focusedCity} paired={locationView === 'paired'} />
         {:else}
           <div class="map-empty">
-            <strong>{loading ? 'Loading agency records…' : error ? 'Operational data unavailable' : 'No mapped events'}</strong>
-            <p>{error ? 'Resolve the message in the filter panel and refresh.' : 'The map displays only events with a resolved city reference point.'}</p>
+            <strong>{loading ? 'Loading agency records…' : error ? 'Operational data unavailable' : review ? 'Home and activity analysis unavailable' : 'No mapped events'}</strong>
+            <p>{loading ? 'Preparing the selected records and map layers.' : error ? 'Resolve the message in the filter panel and refresh.' : review ? 'This API does not provide the review analysis. The original dashboard remains available through the link above.' : 'The map displays only events with a resolved city reference point.'}</p>
           </div>
         {/if}
       </div>
       {/if}
-      <div class="summary">
+      {#if !review}<div class="summary">
         {#if locationView !== 'home' && data?.demand_comparison}<DemandComparison analysis={data.demand_comparison} />{/if}
-        {#if locationView === 'home'}<p class="note">The service summary and charts below cover all selected source records. Home/activity classification coverage is reported above the two maps.</p>{/if}
         <div class="section-heading"><h2>Service summary</h2><span>{data?.summary.date_from ?? '—'} to {data?.summary.date_to ?? '—'}</span></div>
         <p class="note">Displayed: {displayedWindow} America/Los_Angeles · Status {applied.status || 'all raw codes'} · {applied.mode ?? 'combined'}</p>
         {#if locationView === 'paired'}<p class="note">These summary cards cover raw trip records. The paired map and five charts use only validated round trips.</p>{/if}
@@ -152,7 +162,7 @@
         {:else if data}
           <p class="note">Paired journey analysis is not available from this API version.</p>
         {/if}
-      </div>
+      </div>{/if}
     </section>
 
     <aside class="details">
@@ -175,13 +185,12 @@
           {#each statusOptions as code}<option value={code}>{code}</option>{/each}
         </select></label>
         <p class="note">Status meanings are not assumed. These totals describe source records, not verified completed rides.</p>
-        <label>Map display<select bind:value={mapStyle} disabled={locationView === 'home'}>
+        {#if !review}<label>Map display<select bind:value={mapStyle}>
           <option value="heat" disabled={!data?.spatial_analysis || locationView === 'paired'}>Continuous heatmap · Address-based coverage</option>
           <option value="counts">City event counts</option>
         </select></label>
         {#if locationView === 'paired'}<p class="note">Paired locations currently use city counts.</p>{/if}
         <label>Map locations<select bind:value={locationView} onchange={() => focusedCity = ''}>
-          {#if data?.home_activity}<option value="home">Inferred home and activity locations</option>{/if}
           <option value="endpoints">All trip endpoints</option>
           <option value="paired" disabled={!data?.paired_analysis}>Paired home & activity</option>
         </select></label>
@@ -190,6 +199,7 @@
         {/each}</div>{:else if locationView === 'paired'}
           <p class="note">Blue: inferred home. Orange: activity. Each selected round trip contributes two home and two activity endpoint events. Counts are events, not unique homes or people. The whole pair stays together in an hour selection.</p>
           {#if data?.paired_analysis}<p class="note">Paired map: {count(data.paired_analysis.events.mapped)} mapped · {count(data.paired_analysis.events.unmapped)} unmapped endpoint events.</p>{/if}
+        {/if}
         {/if}
         <p class="filter-status" role="status">{loading ? 'Updating data…' : 'Filters update automatically.'}</p>
       </form>
@@ -211,7 +221,7 @@
           {/each}
           {#if !points.length}<p class="note">No mapped areas match this selection.</p>{/if}
         </section>{/if}
-        <section class="records">
+        {#if !review}<section class="records">
           <div class="section-heading"><h2>Service records</h2><span>{count(data.summary.records)} matching</span></div>
           <div class="pagination">
             <button type="button" onclick={() => changePage(-1)} disabled={loading || offset === 0}>Previous</button>
@@ -227,13 +237,15 @@
             </article>
           {/each}
           {#if !data.trips.length}<p class="empty">No trip records match these filters.</p>{/if}
-        </section>
+        </section>{/if}
       {/if}
     </aside>
   </div>
 </PageShell>
 
 <style>
+  .view-navigation {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:12px 20px;background:#eff6ff;border-bottom:1px solid #dbe3ef;font-size:13px;flex-shrink:0;}
+  .view-navigation a {color:#1d4ed8;text-decoration:underline;}
   .operations { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr); height:100%; min-height:0; overflow:hidden; background:#f8fafc; color:#0f172a; }
   .visuals { display:flex; flex-direction:column; min-height:0; overflow:auto; border-right:1px solid #dbe3ef; }
   .map-panel { position:relative; display:flex; flex-direction:column; height:54vh; min-height:400px; flex-shrink:0; overflow:hidden; background:#e8eef2; }

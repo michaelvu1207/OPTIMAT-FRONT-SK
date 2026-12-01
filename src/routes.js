@@ -10,6 +10,7 @@ import ProviderPortalTripUpload from './routes/ProviderPortalTripUpload.svelte';
 import ArchitectureDocs from './routes/ArchitectureDocs.svelte';
 import DataApiDocs from './routes/DataApiDocs.svelte';
 import UniversalServiceDashboard from './routes/UniversalServiceDashboard.svelte';
+import HomeActivityReview from './routes/HomeActivityReview.svelte';
 import WhatIsOptimat from './routes/WhatIsOptimat.svelte';
 
 const routes = {
@@ -33,6 +34,7 @@ const routes = {
   '/provider-portal/trip-records': ProviderPortalTripRecords,
   '/provider-portal/trip-upload': ProviderPortalTripUpload,
   '/provider-portal/universal-service-dashboard': UniversalServiceDashboard,
+  '/provider-portal/home-activity-review': HomeActivityReview,
   '/staff': ProviderPortal,
 
   // Architecture documentation
