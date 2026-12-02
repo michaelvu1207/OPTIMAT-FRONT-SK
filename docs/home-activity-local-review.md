@@ -15,9 +15,9 @@ Within each source import and anonymous client, use valid two-record days with a
 
 Classify other records when exactly one endpoint matches the inferred home and the other has a different nonempty address key. This permits single-record days without requiring a matching return leg on that date. Missing identities, ambiguous evidence, missing address keys, same-address endpoints and activity-to-activity records are not forced into a role.
 
-Evidence comes from the selected date window before status/hour filtering. Narrowing dates can remove a profile. Endpoint times still determine hourly inclusion, including home arrivals on return trips. A morning-only assumption for anonymous records is intentionally not included. The thresholds are explicit review assumptions, not validated accuracy estimates or instructions taken from a transcript.
+Evidence comes from the selected date window before status/hour filtering. Narrowing dates can remove a profile. Endpoint times still determine hourly inclusion, including home arrivals on return trips. After profile matching, records with distinct nonempty street addresses and an actual departure from 05:00 up to but excluding 12:00 use the departure as the assumed home and the arrival as the assumed activity. This fallback requires no client ID or ZIP. The review reports profile and morning-assumption counts separately. The thresholds are explicit review assumptions, not validated accuracy estimates or instructions taken from a transcript.
 
-## Observed coverage
+## Baseline coverage before the morning fallback
 
 Private normalized source snapshot from July 1 to December 31, 2025:
 

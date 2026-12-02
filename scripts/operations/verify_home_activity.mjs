@@ -24,27 +24,29 @@ export async function verifyHomeActivity(db, query) {
   }
   await add('client0',4,'16:00','17:00',true,'SINGLE');
   await add('client0',5,'10:00','11:00',false,'A',true);
-  await add(null,4,'08:00','09:00');
+  await add(null,4,'05:00','06:00');
+  await add(null,4,'04:59','05:30');
+  await add(null,4,'12:00','13:00');
   const data=await query(new URLSearchParams());
   const home=data.home_activity;
-  assert.equal(home.quality.classified,61,'Both legs and an unpaired return record must be classified');
+  assert.equal(home.quality.classified,62,'Both legs and an unpaired return record must be classified');
   assert.equal(home.quality.profiles,10);
-  assert.equal(home.quality.no_home_evidence,1,'Missing client must not be assigned a home');
+  assert.equal(home.quality.morning_assumed,1,'Only 05:00 is eligible among the three boundary records');
   assert.equal(home.quality.unresolved_endpoints,1,'Same-address endpoints must not become an activity');
-  assert.equal(home.cities.filter(c=>c.city==='HOME CITY').reduce((n,c)=>n+c.origin_total,0),61);
-  assert.equal(home.cities.filter(c=>c.city==='ACTIVITY CITY').reduce((n,c)=>n+c.destination_total,0),61);
+  assert.equal(home.cities.filter(c=>c.city==='HOME CITY').reduce((n,c)=>n+c.origin_total,0),62);
+  assert.equal(home.cities.filter(c=>c.city==='ACTIVITY CITY').reduce((n,c)=>n+c.destination_total,0),62);
   assert.ok(home.cities.filter(c=>c.city==='HOME CITY').every(c=>c.destination_total===0),'Return destinations stay home');
   assert.equal(home.cells.length,2);
   assert.equal(home.cells.filter(c=>c.origins>0).length,1,'Return spatial endpoint must map into the home cell');
   assert.equal(home.cells.filter(c=>c.destinations>0).length,1);
   assert.ok(home.cells.every(c=>!c.comparable),'Absent role cells must not be published as comparable differences');
-  assert.equal(home.origins,61,'One full observation month');
+  assert.equal(home.origins,62,'One full observation month');
   assert.ok(!/client_id|source_row|home_key|address|location_key/.test(JSON.stringify(home)));
   const single=(await query(new URLSearchParams({status:'SINGLE'}))).home_activity;
   assert.equal(single.quality.classified,1,'Status filter must not erase evidence from other records');
   assert.equal(single.cells.length,0,'Sparse role maps must remain suppressed');
   const short=(await query(new URLSearchParams({date_to:'2025-07-02'}))).home_activity;
-  assert.equal(short.quality.classified,0,'Two days are insufficient evidence');
+  assert.equal(short.quality.profile_classified,0,'Two days are insufficient for a profile');
   const afternoon=(await query(new URLSearchParams({hour_from:'16',hour_to:'18'}))).home_activity;
   assert.equal(afternoon.origin_total,31);
   assert.equal(afternoon.destination_total,31);
@@ -54,7 +56,7 @@ export async function verifyHomeActivity(db, query) {
     WHERE import_id='home-test' AND client_id='client0' AND service_date='2025-07-03';`);
   const conflict=(await query(new URLSearchParams())).home_activity;
   assert.equal(conflict.quality.profiles,9,'Conflicting daily home evidence must not produce a confident profile');
-  assert.equal(conflict.quality.classified,54);
+  assert.equal(conflict.quality.classified,58);
   await db.exec('ROLLBACK');
   console.log('Home/activity direction, single-record, privacy, time, and coverage tests passed.');
 }

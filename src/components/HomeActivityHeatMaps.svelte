@@ -13,12 +13,14 @@
   <p>Local review: inferred locations, not confirmed home addresses. Each classified source record contributes one home and one activity location in a full-day view. A two-record return journey contributes twice to each map. Counts are not unique people or outings.</p>
   <div class="coverage">
     <strong>{count(analysis.quality.classified)} / {count(analysis.quality.records)} records classified</strong>
+    <span>{count(analysis.quality.profile_classified ?? analysis.quality.classified)} inferred from repeated trips</span>
+    <span>{count(analysis.quality.morning_assumed ?? 0)} assigned by the morning assumption</span>
     <span>{count(analysis.quality.no_home_evidence)} without sufficient home evidence</span>
     <span>{count(analysis.quality.unresolved_endpoints)} with unresolved endpoint roles</span>
   </div>
   <details><summary>Classification rules and coverage</summary>
     <p>A candidate home must be the first departure and final arrival address on at least three separate days with a valid two-record return journey starting from 05:00 to 12:00. It must account for at least 80% of these days for the same anonymous client within the same source import. Addresses and ZIP codes must match exactly after whitespace and case normalization. This is an inference, not proof of residence.</p>
-    <p>Other records, including single-record days, are classified only when exactly one endpoint matches that inferred home and the other has a different address key. Tri Delta and Mobility Matters lack client identifiers and are excluded from this inference. No morning-only assumption is applied to their records.</p>
+    <p>Other records, including single-record days, use the repeat-trip profile when exactly one endpoint matches that inferred home and the other has a different address key. Tri Delta and Mobility Matters lack client identifiers and are excluded from this inference. For remaining records with two distinct street addresses, actual departures from 05:00 up to but excluding 12:00 are assumed to start at home and end at an activity location. This assumption can include Tri Delta records. Mobility Matters lacks the departure times and street addresses needed for it.</p>
     <p>Evidence uses the selected date range before status and hour filtering. Changing dates may change inferred homes. Hour filters apply to the actual time at each endpoint. Missing coordinates and privacy suppression further reduce map coverage.</p>
     <p>Located before suppression: {count(analysis.origin_geocoded)} home contributions and {count(analysis.destination_geocoded)} activity contributions. City numbers may include locations outside the heat layer. Both maps share the same intensity scale and synchronized view.</p>
     <p>Monthly denominators: {analysis.coverage.map(c => `${c.provider_name}: ${c.months.toFixed(2)} months`).join('; ')}.</p>
