@@ -17,7 +17,7 @@
   let difference = false;
   const format = (n: number) => (Math.round(n) || 0).toLocaleString('en-US');
   const modes: {value: OperationsMode; label: string}[] = [{value:'combined',label:'Both'},{value:'origins',label:'Origins'},{value:'destinations',label:'Destinations'}];
-  $: monthlyPoints = comparison?.cities.map(p => ({...p, count: mode === 'origins' ? p.origin_total : mode === 'destinations' ? p.destination_total : p.origin_total + p.destination_total})) ?? points;
+  $: monthlyPoints = role ? points : comparison?.cities.map(p => ({...p, count: mode === 'origins' ? p.origin_total : mode === 'destinations' ? p.destination_total : p.origin_total + p.destination_total})) ?? points;
   function monthlyValue(city: string) {
     const p = comparison?.cities.find(p => p.city === city);
     return p ? difference ? p.origins-p.destinations : mode === 'origins' ? p.origins : mode === 'destinations' ? p.destinations : p.origins+p.destinations : 0;
@@ -30,7 +30,8 @@
   let canvas: HTMLCanvasElement;
   let map: LeafletMap | undefined;
   let frame = 0;
-  $: if (map && view && (Math.abs(map.getCenter().lat-view.lat)>0.000001 || Math.abs(map.getCenter().lng-view.lng)>0.000001 || map.getZoom()!==view.zoom)) map.setView([view.lat,view.lng],view.zoom,{animate:false});
+  let applyingView = false;
+  $: if (map && view) applySharedView(map, view);
   $: levels = buildOperationClusters(monthlyPoints);
   $: if (map && markers && leaflet) { comparison; mode; difference; renderCounts(levels, showCounts); }
   $: if (map && focusedCity) focusCity(focusedCity);
@@ -38,7 +39,23 @@
   $: samples = heatSamples(comparison ? comparison.cells.map(p => ({...p,count:p.origins+p.destinations})) : analysis.cells);
   $: reference = difference ? heatReference(heatSamples(cells.map(p => ({...p,count:Math.abs(p.count)})))) : heatReference(samples);
   $: if (map && canvas && cells && reference) schedule();
-  function schedule() { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }
+  function applySharedView(target: LeafletMap, next: NonNullable<typeof view>) {
+    if (target.getCenter().equals([next.lat, next.lng], 0.000001) && target.getZoom() === next.zoom) return;
+    applyingView = true;
+    try {
+      target.setView([next.lat, next.lng], next.zoom, { animate: false, reset: true });
+    } finally {
+      applyingView = false;
+    }
+  }
+
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      draw();
+    });
+  }
   function focusCity(city: string) {
     const point = points.find(p => p.city === city);
     if (point) map?.setView([point.lat,point.lng],13);
@@ -70,7 +87,7 @@
         const content = document.createElement('div');
         const heading = document.createElement('strong'); heading.textContent = role ? 'Monthly record contributions at '+role+' locations' : comparison ? 'Monthly average city endpoints' : 'City endpoint counts'; content.append(heading);
         for (const p of group.members) {
-          const row = document.createElement('div'); row.textContent = `${p.city}: ${comparison ? format(monthlyValue(p.city)) + '/month; ' : ''}${p.count.toLocaleString('en-US')} total selected endpoints`; content.append(row);
+          const row = document.createElement('div'); row.textContent = role ? p.city + ": " + format(monthlyValue(p.city)) + "/month" : `${p.city}: ${comparison ? format(monthlyValue(p.city)) + '/month; ' : ''}${p.count.toLocaleString('en-US')} total selected endpoints`; content.append(row);
         }
         const note = document.createElement('p'); note.textContent = 'City totals include events without address-based heatmap coverage. These are not counts for a local hotspot.'; content.append(note);
         leaflet.popup({maxWidth:280}).setLatLng([group.lat,group.lng]).setContent(content).openOn(map);
@@ -117,12 +134,12 @@
       markers = L.layerGroup().addTo(map);
       const bounds = role && comparison ? [...comparison.cells,...points] : [...analysis.cells,...points];
       if (bounds.length) map.fitBounds(L.latLngBounds(bounds.map(p => [p.lat,p.lng])), { padding: [40,40], maxZoom: 11 });
-      map.on('move zoom resize', schedule);
+      map.on('moveend zoomend resize', schedule);
       map.on('zoomend', () => renderCounts(levels,showCounts));
-      map.on('moveend', () => { if(map) onview({...map.getCenter(),zoom:map.getZoom()}); });
+      map.on('moveend', () => { if(map && !applyingView) onview({...map.getCenter(),zoom:map.getZoom()}); });
       renderCounts(levels,showCounts);
       if (focusedCity) focusCity(focusedCity);
-      observer = new ResizeObserver(() => { map?.invalidateSize(); schedule(); });
+      observer = new ResizeObserver(() => { map?.invalidateSize({ pan: false }); if (map && view) applySharedView(map, view); schedule(); });
       observer.observe(container); schedule();
     });
     return () => { disposed = true; cancelAnimationFrame(frame); observer?.disconnect(); map?.remove(); map = undefined; markers = undefined; };
