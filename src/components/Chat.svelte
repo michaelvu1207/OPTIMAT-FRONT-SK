@@ -286,20 +286,26 @@
         };
     }
 
+    const starterGreeting = "Hi! I help seniors and people with disabilities find transportation in Contra Costa County. Choose an option below, or type your question.";
+    const starterOptions = [
+      {
+        label: 'Find transportation',
+        message: "I'd like to find transportation. Please start by asking for my starting location and destination. Let me know I can enter a place name if I do not know the full address."
+      },
+      {
+        label: 'Provider information',
+        message: "I'd like information about a transportation provider. Please ask for the provider's name and what I would like to know."
+      },
+      {
+        label: 'Public transit or biking',
+        message: "I'd like help with public transit or biking. Please start by asking for my starting location, destination, and whether I want public transit or biking."
+      }
+    ];
+
     let messages = [
       {
         role: 'ai',
-        content: `Hello! I'm your OPTIMAT transportation assistant. Here's what I can help you with:
-
-**🔍 Find Providers** - Search for paratransit and transportation providers based on your pickup and drop-off locations
-
-**📍 Address Search** - Look up and validate addresses to ensure accurate provider matching
-
-**📋 Provider Details** - Get detailed information about specific providers including contact info, eligibility, and service hours
-
-**🌐 General Questions** - Answer questions about paratransit services, accessibility requirements, and transportation options
-
-How can I assist you today?`,
+        content: starterGreeting,
         id: 'initial-greeting'
       }
     ];
@@ -1912,17 +1918,7 @@ How can I assist you today?`,
       conversationId = null;
       messages = [{
         role: 'ai',
-        content: `Hello! I'm your OPTIMAT transportation assistant. Here's what I can help you with:
-
-**🔍 Find Providers** - Search for paratransit and transportation providers based on your pickup and drop-off locations
-
-**📍 Address Search** - Look up and validate addresses to ensure accurate provider matching
-
-**📋 Provider Details** - Get detailed information about specific providers including contact info, eligibility, and service hours
-
-**🌐 General Questions** - Answer questions about paratransit services, accessibility requirements, and transportation options
-
-How can I assist you today?`,
+        content: starterGreeting,
         id: 'new-conversation-greeting'
       }];
       messageAttachments = new Map();
@@ -2113,11 +2109,22 @@ How can I assist you today?`,
           }">
             {#if message.role === 'human'}
               <p class="text-sm whitespace-pre-wrap">{message.content}</p>
-            {:else if isPhone && isGreeting}
-              <div class="chat-markdown" data-testid="mobile-greeting">
-                <p>Hi! I help seniors and people with disabilities find transportation in Contra Costa County.</p>
-                <p><strong>Where are you starting, and where do you want to go?</strong> Type below to get started.</p>
+            {:else if isGreeting}
+              <div class="text-sm chat-markdown" data-testid={isPhone ? 'mobile-greeting' : 'desktop-greeting'}>
+                <p>{starterGreeting}</p>
               </div>
+              {#if !isViewingExample}
+                <div class="mt-3 flex flex-col gap-2" role="group" aria-label="What would you like to do?" data-starter-choices>
+                  {#each starterOptions as option (option.label)}
+                    <button
+                      type="button"
+                      class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
+                      disabled={loading || !serverOnline || initializing || !conversationId}
+                      onclick={() => handleSubmit(option.message)}
+                    >{option.label}</button>
+                  {/each}
+                </div>
+              {/if}
             {:else}
               <!-- AI message: prose with each provider's card under the paragraph naming it -->
               {#each segments as segment, segmentIndex (segmentIndex)}

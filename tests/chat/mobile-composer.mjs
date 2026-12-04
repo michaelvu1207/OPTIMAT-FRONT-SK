@@ -85,7 +85,7 @@ try {
 
     } else {
       assert.equal(await page.getByTestId('mobile-greeting').count(), 0);
-      assert.ok(await page.getByText('Find Providers', { exact: false }).count() > 0);
+      assert.equal(await page.getByRole('button', { name: 'Find transportation', exact: true }).count(), 1);
     }
 
     if (viewport.height >= 568) {
