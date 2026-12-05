@@ -160,7 +160,7 @@
         })).filter((p) => p.address);
         normalized.sort((a, b) => Number(b.verificationStatus === 'official') - Number(a.verificationStatus === 'official'));
         return normalized.filter((place, index) =>
-            normalized.findIndex((candidate) => candidate.address === place.address && candidate.name === place.name) === index
+            normalized.findIndex((candidate) => candidate.address === place.address && candidate.name === place.name && candidate.role === place.role) === index
         );
     }
 
@@ -214,17 +214,6 @@
             location: place.location,
             placeName: place.name || null
         });
-    }
-
-    async function selectAgeRange(messageId, option) {
-        if (loading || !serverOnline || initializing || !conversationId || isViewingExample) return;
-        const selectedConversationId = conversationId;
-        const previous = selectedAgeRange;
-        selectedAgeRange = { messageId, id: option.id, pending: true };
-        const sent = await handleSubmit(`My age range is ${option.label}.`, option.id);
-        if (conversationId !== selectedConversationId) return;
-        selectedAgeRange = sent ? { messageId, id: option.id, pending: false } : previous;
-        if (sent) responseAnnouncement = `Age range ${option.label} selected. New response available in the conversation.`;
     }
 
     function getAttachmentData(messageId, type) {
@@ -290,7 +279,7 @@
     const starterOptions = [
       {
         label: 'Find transportation',
-        message: "I'd like to find transportation. Please start by asking for my starting location and destination. Let me know I can enter a place name if I do not know the full address."
+        opensTripForm: true
       },
       {
         label: 'Provider information',
@@ -380,21 +369,71 @@
     // Enhanced attachment handling
     let messageAttachments = new Map(); // Map message IDs to their attachments
     let selectedAddresses = new Map(); // Latest explicitly confirmed address for each trip role.
-    let selectedAgeRange = null;
-    let selectedBinaryAnswers = new Map();
-    async function selectBinaryAnswer(question, option) {
-      if (loading || !serverOnline || initializing || !conversationId || isViewingExample) return;
+    let tripFormOpen = false;
+    let tripPickup = '';
+    let tripDestination = '';
+    let answerDraft = { id: null, age: null, residence: '', binary: {} };
+    let submittedAnswers = new Map();
+    $: latestAssistant = [...messages].reverse().find(message => message.role === 'ai');
+    $: activeAnswerGroup = !isViewingExample && latestAssistant
+      ? safeParseAttachmentData((messageAttachments.get(latestAssistant.id) || []).find(item => item.type === 'rider_answer_group')?.data)
+      : null;
+    $: composerNeedsForm = tripFormOpen || Boolean(activeAnswerGroup && !submittedAnswers.has(activeAnswerGroup.id));
+
+    async function openTripForm() {
+      tripFormOpen = true;
+      await tick();
+      document.getElementById('trip-pickup')?.focus();
+    }
+
+    async function submitTripLocations() {
+      const pickup = tripPickup.trim();
+      const destination = tripDestination.trim();
+      if (!pickup || !destination) return;
       const cid = conversationId;
-      const previous = selectedBinaryAnswers.get(question.id);
-      selectedBinaryAnswers = new Map(selectedBinaryAnswers).set(question.id, { value: option.value, pending: true });
-      const sent = await handleSubmit(`Question: ${question.question} Answer: ${option.label}.`, undefined, { question_id: question.id, answer: option.value });
-      if (cid !== conversationId) return;
-      const next = new Map(selectedBinaryAnswers);
-      if (sent) next.set(question.id, { value: option.value, pending: false });
-      else if (previous) next.set(question.id, previous);
-      else next.delete(question.id);
-      selectedBinaryAnswers = next;
-      responseAnnouncement = sent ? `${option.label} selected.` : 'Unable to send your answer. Please try again.';
+      if (await handleSubmit(`I need a ride from ${pickup} to ${destination}.`, { tripLocations: { pickup, destination } }) &&
+          cid === conversationId) {
+        tripFormOpen = false;
+        tripPickup = '';
+        tripDestination = '';
+      }
+    }
+
+    function updateAnswerDraft(id, change) {
+      if (answerDraft.id !== id) answerDraft = { id, age: null, residence: '', binary: {} };
+      answerDraft = { ...answerDraft, ...change };
+    }
+
+    function missingAnswers(group, questions, draft) {
+      const missing = [];
+      if (group.age && !draft?.age) missing.push('Choose an age range.');
+      if (group.residence && !draft?.residence.trim()) missing.push('Enter your city of residence.');
+      for (const question of questions) {
+        if (!draft?.binary[question.id]) missing.push(`Answer “${question.question}”`);
+      }
+      return missing;
+    }
+
+    async function submitAnswers(group, questions, ageOptions) {
+      if (activeAnswerGroup?.id !== group.id || submittedAnswers.has(group.id) ||
+          answerDraft.id !== group.id || missingAnswers(group, questions, answerDraft).length) return;
+      const draft = answerDraft;
+      const cid = conversationId;
+      const residence = draft.residence.trim();
+      const summary = [
+        ...(group.age ? [`Age range: ${ageOptions.find(option => option.id === draft.age)?.label}`] : []),
+        ...(group.residence ? [`City of residence: ${residence}`] : []),
+        ...questions.map(question => `${question.question} ${draft.binary[question.id].label}`),
+      ].join('\n');
+      const binary = questions.map(question => ({ question_id: question.id, answer: draft.binary[question.id].value }));
+      const sent = await handleSubmit(summary, { riderAnswers: {
+        group_id: group.id, age: group.age ? draft.age : undefined,
+        residence: group.residence ? residence : undefined, binary,
+      } });
+      if (sent && cid === conversationId) {
+        submittedAnswers = new Map(submittedAnswers).set(group.id, draft);
+        answerDraft = { id: null, age: null, residence: '', binary: {} };
+      }
     }
 
     // Service zone state management
@@ -1318,7 +1357,8 @@
       };
     });
 
-    async function handleSubmit(confirmedChoice = null, ageRange = undefined, yesNoAnswer = undefined) {
+    async function handleSubmit(confirmedChoice = null, fields = {}) {
+      if (composerNeedsForm && typeof confirmedChoice !== 'string') return false;
       const content = typeof confirmedChoice === 'string' ? confirmedChoice : userInput;
       if (loading || !content.trim() || !serverOnline || initializing || !conversationId) {
         if (!conversationId && !initializing) {
@@ -1350,15 +1390,10 @@
         const { data: chatResponse, error: apiError } = await sendChatMessage(
           conversationId,
           newMessage.content,
-          { signal: controller.signal, timeoutMs: 45000, ageRange, yesNoAnswer }
+          { signal: controller.signal, timeoutMs: 45000, ...fields }
         );
         if (apiError) throw apiError;
         if (!chatResponse) throw new Error('The chat server returned no response.');
-        if (chatResponse.binary_answers) selectedBinaryAnswers = new Map(chatResponse.binary_answers.map(item => [item.id, { value: item.answer, pending: false }]));
-        if (chatResponse.age_range !== undefined && selectedAgeRange && chatResponse.age_range !== selectedAgeRange.id) {
-          selectedAgeRange = null; // A typed correction must not leave a stale button marked selected.
-        }
-
         // Add final message
         const responseContent = chatResponse?.message || chatResponse?.response || '';
         const pendingAttachments = Array.isArray(chatResponse?.attachments) ? chatResponse.attachments : [];
@@ -1400,6 +1435,7 @@
         return true;
 
       } catch (e) {
+        if (fields.riderAnswers || fields.tripLocations) messages = messages.filter(message => message !== newMessage);
         if (e?.name === 'AbortError' || controller.signal.aborted) {
           statusMessage = statusMessage || 'Response stopped.';
         } else {
@@ -1925,8 +1961,11 @@
       selectedAddresses = new Map();
       manualAddressMessageId = null;
       manualAddress = '';
-      selectedAgeRange = null;
-      selectedBinaryAnswers = new Map();
+      tripFormOpen = false;
+      tripPickup = '';
+      tripDestination = '';
+      answerDraft = { id: null, age: null, residence: '', binary: {} };
+      submittedAnswers = new Map();
       // A new chat is a new chance to hear from the tester.
       feedbackClosed = false;
       feedbackSubmittedFor = null;
@@ -2061,7 +2100,8 @@
           <button
 	            type="button"
 	            onclick={startNewConversation}
-            class="min-h-11 rounded-lg bg-primary px-3 py-1.5 text-base font-semibold text-primary-foreground transition hover:bg-primary/90"
+            disabled={loading || initializing}
+            class="min-h-11 rounded-lg bg-primary disabled:opacity-50 px-3 py-1.5 text-base font-semibold text-primary-foreground transition hover:bg-primary/90"
           >
             New Chat
           </button>
@@ -2119,11 +2159,33 @@
                     <button
                       type="button"
                       class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-                      disabled={loading || !serverOnline || initializing || !conversationId}
-                      onclick={() => handleSubmit(option.message)}
+                      disabled={loading || !serverOnline || initializing || !conversationId || composerNeedsForm}
+                      onclick={() => option.opensTripForm ? openTripForm() : handleSubmit(option.message)}
                     >{option.label}</button>
                   {/each}
                 </div>
+                {#if tripFormOpen}
+                  <form class="mt-3 grid gap-2 rounded-lg border border-border bg-background p-3" aria-label="Trip locations"
+                    onsubmit={(event) => { event.preventDefault(); submitTripLocations(); }}>
+                    <p id="trip-location-help" class="text-sm">Enter a place name, street address, or landmark for each location.</p>
+                    <label for="trip-pickup" class="text-sm font-semibold">Where are you starting from? (Pickup)</label>
+                    <input id="trip-pickup" bind:value={tripPickup} maxlength="500" required
+                      aria-describedby="trip-location-help trip-pickup-hint"
+                      class="min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
+                    <p id="trip-pickup-hint" class="text-sm" aria-live="polite">{tripPickup.trim() ? '' : 'Enter your pickup location.'}</p>
+                    <label for="trip-destination" class="text-sm font-semibold">Where are you going? (Destination)</label>
+                    <input id="trip-destination" bind:value={tripDestination} maxlength="500" required
+                      aria-describedby="trip-location-help trip-destination-hint"
+                      class="min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
+                    <p id="trip-destination-hint" class="text-sm" aria-live="polite">{tripDestination.trim() ? '' : 'Enter your destination.'}</p>
+                    <div class="flex flex-wrap gap-2">
+                      <button type="submit" disabled={loading || !serverOnline || !conversationId || !tripPickup.trim() || !tripDestination.trim()}
+                        class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">Send trip details</button>
+                      <button type="button" disabled={loading} onclick={() => { tripFormOpen = false; }}
+                        class="min-h-11 rounded border border-border px-3 disabled:opacity-50">Cancel</button>
+                    </div>
+                  </form>
+                {/if}
               {/if}
             {:else}
               <!-- AI message: prose with each provider's card under the paragraph naming it -->
@@ -2189,47 +2251,73 @@
 
                 <div class="mt-3 space-y-2">
 
-                  {#each binaryChoices?.questions || [] as question (question.id)}
-                    {@const isDisabilityQuestion = /^do you have (?:a |any )?disabilit(?:y|ies)\?$/i.test(question.question.trim())}
-                    <div class="min-w-0 rounded-lg border border-border bg-background p-3 pt-4" role="group" aria-label={question.question} aria-describedby={isDisabilityQuestion ? `disability-help-${message.id}-${question.id}` : undefined} data-yes-no-choices>
-                      <h3 class="text-sm font-semibold text-foreground">{question.question}</h3>
-                      {#if isDisabilityQuestion}
-                        <p id={`disability-help-${message.id}-${question.id}`} class="mt-2 text-sm text-foreground">This helps check provider eligibility. You do not need to share a diagnosis, and you can choose “Would rather not say.”</p>
+                  {#if getAttachmentData(message.id, 'rider_answer_group')}
+                    {@const group = getAttachmentData(message.id, 'rider_answer_group')}
+                    {@const questions = (binaryChoices?.questions || []).filter(question => group.questionIds.includes(question.id))}
+                    {@const ageOptions = [...(ageChoices?.options || []), { id: 'declined', label: 'Would rather not say' }]}
+                    {@const submitted = submittedAnswers.get(group.id)}
+                    {@const draft = submitted || (answerDraft.id === group.id ? answerDraft : null)}
+                    {@const missing = missingAnswers(group, questions, draft)}
+                    {@const editable = activeAnswerGroup?.id === group.id && !submitted && !tripFormOpen}
+                    <form class="space-y-3 rounded-lg border border-border bg-background p-3" aria-label="Rider questions"
+                      onsubmit={(event) => { event.preventDefault(); submitAnswers(group, questions, ageOptions); }}>
+                      {#if group.age}
+                        <fieldset disabled={!editable || loading}>
+                          <legend class="text-sm font-semibold">Choose your age range</legend>
+                          <p class="text-sm">This helps check provider age requirements. You do not need to share your exact age.</p>
+                          <div class="mt-2 flex flex-wrap gap-2">
+                            {#each ageOptions as option (option.id)}
+                              <button type="button" aria-pressed={draft?.age === option.id}
+                                class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                                onclick={() => updateAnswerDraft(group.id, { age: option.id })}>{option.label}</button>
+                            {/each}
+                          </div>
+                        </fieldset>
                       {/if}
-                      <div class="mt-3 flex flex-wrap gap-2">
-                        {#each binaryChoices.options || [] as option (option.value)}
-                          {@const selected = selectedBinaryAnswers.get(question.id)}
-                          {@const active = selected?.value === option.value}
-                          <button type="button"
-                            class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-                            aria-pressed={active}
-                            disabled={isViewingExample || loading || !serverOnline || initializing || !conversationId || active}
-                            onclick={() => selectBinaryAnswer(question, option)}>
-                            {option.label}{active ? selected.pending ? ' · Confirming...' : ' · Selected' : ''}
-                          </button>
-                        {/each}
-                      </div>
-                    </div>
-                  {/each}
-
-                  {#if Array.isArray(ageChoices?.options) && ageChoices.options.length > 0}
-                    <div class="min-w-0 rounded-lg border border-border bg-background p-3 pt-4" role="group" aria-labelledby={`age-range-title-${message.id}`} data-age-choices>
-                      <h3 id={`age-range-title-${message.id}`} class="text-sm font-semibold text-foreground">Choose your age range</h3>
-                      <p class="mt-2 text-sm text-foreground">This helps check provider age requirements. You do not need to share your exact age.</p>
-                      <div class="mt-3 flex flex-wrap gap-2">
-                        {#each ageChoices.options as option (option.id)}
-                          {@const isSelected = selectedAgeRange?.messageId === message.id && selectedAgeRange?.id === option.id}
-                          <button
-                            type="button"
-                            class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
-                            disabled={isViewingExample || loading || !serverOnline || initializing || !conversationId || isSelected}
-                            aria-label={`${option.label}${isSelected ? selectedAgeRange.pending ? ', confirming' : ', selected' : ''}`}
-                            onclick={() => selectAgeRange(message.id, option)}
-                          >
-                            {option.label}{isSelected ? selectedAgeRange.pending ? ' · Confirming...' : ' · Selected' : ''}
-                          </button>
-                        {/each}
-                      </div>
+                      {#if group.residence}
+                        <div>
+                          <label for={`residence-${group.id}`} class="text-sm font-semibold">What city do you live in?</label>
+                          <input id={`residence-${group.id}`} maxlength="150" value={draft?.residence || ''}
+                            disabled={!editable || loading} oninput={(event) => updateAnswerDraft(group.id, { residence: event.currentTarget.value })}
+                            class="mt-2 min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
+                        </div>
+                      {/if}
+                      {#each questions as question (question.id)}
+                        <fieldset disabled={!editable || loading}>
+                          <legend class="text-sm font-semibold">{question.question}</legend>
+                          {#if /^do you have (?:a |any )?disabilit(?:y|ies)\?$/i.test(question.question.trim())}
+                            <p class="text-sm">You do not need to share a diagnosis. You can choose “Would rather not say.”</p>
+                          {/if}
+                          <div class="mt-2 flex flex-wrap gap-2">
+                            {#each binaryChoices.options || [] as option (option.value)}
+                              <button type="button" aria-pressed={draft?.binary[question.id]?.value === option.value}
+                                class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                                onclick={() => updateAnswerDraft(group.id, { binary: { ...draft?.binary, [question.id]: option } })}>{option.label}</button>
+                            {/each}
+                          </div>
+                        </fieldset>
+                      {/each}
+                      {#if editable}
+                        <p id={`missing-${group.id}`} class="text-sm" role="status">
+                          {missing.length ? missing.join(' ') : 'All questions answered. You can send your answers.'}
+                        </p>
+                        <button type="submit" aria-describedby={`missing-${group.id}`}
+                          disabled={missing.length > 0 || loading || !serverOnline || !conversationId}
+                          class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">Send answers</button>
+                      {:else if submitted}
+                        <p class="text-sm">Answers sent.</p>
+                      {/if}
+                    </form>
+                  {:else if isViewingExample && (ageChoices?.options?.length || binaryChoices?.questions?.length)}
+                    <div class="rounded-lg border border-border bg-background p-3 text-sm">
+                      {#if ageChoices?.options?.length}
+                        <p class="font-semibold">Choose your age range</p>
+                        <p>{ageChoices.options.map(option => option.label).join(' · ')}</p>
+                      {/if}
+                      {#each binaryChoices?.questions || [] as question (question.id)}
+                        <p class="mt-2 font-semibold">{question.question}</p>
+                        <p>{(binaryChoices.options || []).map(option => option.label).join(' · ')}</p>
+                      {/each}
                     </div>
                   {/if}
 
@@ -2244,7 +2332,7 @@
                     <div class="rounded-lg border border-border/60 bg-background/60 px-3 py-2">
                       <div class="text-sm font-semibold text-foreground mb-1">Choose a location</div>
                       <div class="flex flex-col gap-2">
-                        {#each addressPlaces.slice(0, 5) as place (`${place.name}|${place.address}`)}
+                        {#each addressPlaces.filter((place, index) => addressPlaces.slice(0, index).filter(previous => previous.role === place.role).length < 5) as place (`${place.name}|${place.address}|${place.role}`)}
                           <div class="rounded-md bg-muted/60 p-3 text-sm text-foreground" data-address-choice={place.address}>
                             {#if place.name && place.name !== place.address}
                               <div class="font-semibold break-words">{place.name}</div>
@@ -2283,7 +2371,7 @@
                     </div>
                   {/if}
 
-                  {#if (addressPlaces.length > 0 || pendingDestination) && !isViewingExample}
+                  {#if (addressPlaces.length > 0 || pendingDestination || getMessageAttachments(message.id).some(item => item.type === 'address_search')) && !isViewingExample}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm">
                       <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 font-medium text-foreground hover:bg-muted disabled:opacity-60" disabled={loading || !serverOnline || initializing} onclick={() => enterAddress(message.id, addressPlaces)}>
                         {addressPlaces.some(place => place.selectable) ? 'None of these — enter an address' : 'Enter an address'}
@@ -2308,7 +2396,7 @@
                       <p class="text-sm font-semibold">{timeChoices.question}</p>
                       <div class="mt-2 flex flex-wrap gap-2">
                         {#each timeChoices.options as option}
-                          <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm font-medium" disabled={loading || !serverOnline} onclick={() => handleSubmit(option.message)}>{option.label}</button>
+                          <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm font-medium" disabled={loading || !serverOnline || composerNeedsForm} onclick={() => handleSubmit(option.message)}>{option.label}</button>
                         {/each}
                       </div>
                     </div>
@@ -2493,6 +2581,9 @@
 	        }}
 	        class="chat-composer flex-shrink-0 border-t border-border/40 bg-card px-3 py-3"
 	      >
+        {#if composerNeedsForm}
+          <p class="text-sm" role="status">Complete the form in the conversation to send your answers.</p>
+        {/if}
         <label for="chat-question" class="composer-label mb-2 block text-sm font-medium text-foreground">Your question</label>
         <div class="composer-controls">
           <textarea
@@ -2541,7 +2632,7 @@
             bind:this={sendButtonElement}
             type="button"
             onclick={loading ? cancelActiveRequest : handleSubmit}
-            disabled={!loading && (!serverOnline || !userInput.trim())}
+            disabled={!loading && (!serverOnline || !userInput.trim() || composerNeedsForm)}
             aria-label={loading ? 'Stop generating response' : 'Send message'}
             class="composer-action self-end px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-50 disabled:cursor-not-allowed transition text-sm font-medium"
           >

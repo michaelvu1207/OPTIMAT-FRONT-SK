@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ambiguousTripTime, clarifyTripTime } from './tripChoices.js';
 import { updateTripTime, knownTripTime, tripTimeFactsBlock } from './trip-time.js';
 import { namedMunicipalPass } from './named-provider.js';
@@ -19,7 +20,7 @@ import { registerQuestion, applyTypedBinaryAnswer, questionsFromText, applyBinar
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { createHandler, jsonResponse, errorResponse } from '../_shared/adapter.js';
 import { query, queryRows, queryOne, TABLES } from '../_shared/db.js';
-import { toolDefinitions, executeTool, storeToolCall, requiredRiderQuestion, type ToolResult } from './tools.js';
+import { toolDefinitions, executeTool, storeToolCall, requiredRiderQuestion, type ToolResult, type TurnContext } from './tools.js';
 import { buildCurrentTimeBlock, buildRiderFactsBlock, loadTurnContext, saveTurnContext } from './state.js';
 import { serializeToolResultForModel, boundConversationHistory, assertModelRequestBudget, ModelContextLimitError } from './model-payload.js';
 import { AGE_RANGE_QUESTION, ageBounds, ageChoiceData, ageRangeFromMessage, exactAgeFromMessage, getAgeRange, mergeAgeFacts } from './age.js';
@@ -43,7 +44,7 @@ not recommendations. Once it returns candidates, you MUST call assess_eligibilit
 for every candidate before answering. Provider cards are created only from that assessment.
 When a city-named service is returned for another city, use its service_area_explanation to briefly explain the recorded coverage. Do not reject it based on its name or infer coverage without data. Geographic coverage is separate from residence eligibility, application approval and ride availability; keep those requirements intact.
 Before searching or recommending trip options, you need the rider's age range and city of residence. A voluntarily stated exact age is also sufficient, but never require an exact age.
-When age information is missing, call ask_age_range to show clickable choices. The choices are Under 18, 18–49, 50–54, 55–59, 60–64, and 65+, based on provider cutoffs at 18, 50, 55, 60, and 65. Explain briefly that age ranges help check eligibility. Ask for residence when missing too. Reuse explicit answers from
+When age information is missing, call ask_age_range to show clickable choices. The choices are Under 18, 18–49, 50–54, 55–59, 60–64, and 65+, based on provider cutoffs at 18, 50, 55, 60, and 65. Explain briefly that age ranges help check eligibility. Ask “What city do you live in?” when residence is missing. Reuse explicit answers from
 this message or prior turns. If either is declined, explain that the trip search cannot be completed without it;
 do not guess, repeatedly pressure the rider, or offer unassessed providers as recommendations.
 
@@ -283,6 +284,49 @@ function convertMessagesToBedrockFormat(messages: Message[]): any[] {
 
 // Initialize Bedrock client once (reused across warm invocations)
 // Uses Lambda execution role credentials automatically
+function cleanField(value: unknown, max: number): string | undefined {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || /[\r\n]/.test(value)) return;
+  return value.trim();
+}
+
+function applyAnswerGroup(turn: TurnContext, input: unknown): string | null {
+  const group = turn.answerGroup;
+  const answers = input as { group_id?: unknown; age?: unknown; residence?: unknown; binary?: unknown } | null;
+  if (!group || !answers || answers.group_id !== group.id || !Array.isArray(answers.binary)) return null;
+  const age = getAgeRange(answers.age);
+  const ageDeclined = answers.age === 'declined';
+  const residence = cleanField(answers.residence, 150);
+  if (group.age ? !age && !ageDeclined : answers.age !== undefined) return null;
+  if (group.residence ? !residence : answers.residence !== undefined) return null;
+  const binary = answers.binary as { question_id?: unknown; answer?: unknown }[];
+  const questionIds = new Set(binary.map(item => item?.question_id));
+  if (binary.length !== group.questionIds.length || questionIds.size !== group.questionIds.length ||
+      !group.questionIds.every(id => questionIds.has(id)) ||
+      binary.some(item => !YES_NO_OPTIONS.some(option => option.value === item?.answer) ||
+        !turn.binaryQuestions?.some(question => question.id === item?.question_id))) return null;
+
+  const summary: string[] = [];
+  if (age) {
+    turn.riderEligibility = mergeAgeFacts(turn.riderEligibility, { age_range: age.id });
+    summary.push(`Age range: ${age.label}`);
+  } else if (ageDeclined) {
+    turn.riderEligibility.age_declined = true;
+    delete turn.riderEligibility.age;
+    delete turn.riderEligibility.age_range;
+    summary.push('Age range: Would rather not say');
+  }
+  if (residence) {
+    turn.riderEligibility.residence_city = residence;
+    summary.push(`City of residence: ${residence}`);
+  }
+  for (const item of binary) {
+    const answer = applyBinaryAnswer(turn, item)!;
+    const option = YES_NO_OPTIONS.find(option => option.value === answer.answer)!;
+    summary.push(`${answer.question} ${option.label}`);
+  }
+  return summary.join('\n');
+}
+
 const bedrockClient = new BedrockRuntimeClient({
   region: process.env.AWS_REGION || 'us-west-1',
 });
@@ -292,7 +336,7 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Method not allowed', 405, req.origin);
   }
 
-  const body = req.body as { conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown } | null;
+  const body = req.body as { conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown; rider_answers?: unknown; trip_locations?: unknown } | null;
   if (!body?.conversation_id || !body?.message) {
     return errorResponse('Missing required fields: conversation_id and message', 400, req.origin);
   }
@@ -303,6 +347,13 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Please select a valid age range.', 400, req.origin);
   }
 
+  const locations = body.trip_locations as { pickup?: unknown; destination?: unknown } | undefined;
+  const pickup = cleanField(locations?.pickup, 500);
+  const destination = cleanField(locations?.destination, 500);
+  if (locations !== undefined && (!pickup || !destination || body.rider_answers !== undefined ||
+      body.yes_no_answer !== undefined || body.age_range !== undefined)) {
+    return errorResponse('Enter both a pickup location and a destination.', 400, req.origin);
+  }
   const googleMapsApiKey = 'aws-location';
 
   // Verify conversation exists
@@ -314,18 +365,49 @@ export const handler = createHandler(async (req) => {
   }
 
   const turn = await loadTurnContext(body.conversation_id);
+  if (body.rider_answers !== undefined) {
+    if (body.yes_no_answer !== undefined || body.age_range !== undefined) {
+      return errorResponse('Send all answers together.', 400, req.origin);
+    }
+    const summary = applyAnswerGroup(turn, body.rider_answers);
+    if (!summary) return errorResponse('Complete every question in the current answer group.', 400, req.origin);
+    body.message = summary;
+  }
+  if (pickup && destination) {
+    const message = `I need a ride from ${pickup} to ${destination}.`;
+    turn.locationMessages = [message];
+    turn.pickupUnconfirmed = true;
+    turn.confirmedPickup = undefined;
+    turn.travelDate = undefined;
+    turn.tripTime = undefined;
+    turn.destinationVerification = { status: 'pending', query: destination };
+    turn.answerGroup = undefined;
+    const attachments: Attachment[] = [];
+    for (const [role, user_query] of [['pickup', pickup], ['destination', destination]] as const) {
+      const result = await executeTool('search_addresses_from_user_query', { role, user_query }, googleMapsApiKey, turn);
+      attachments.push({ type: 'address_search', data: result.success ? result.data : { role, places: [], status: 'verification_required' } });
+    }
+    const reply = 'Confirm your pickup location and destination below. If a match is missing, enter the full street address.';
+    await saveTurnContext(body.conversation_id, turn, true);
+    await query(
+      `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content, attachments) VALUES ($1, 'user', $2, NULL), ($1, 'assistant', $3, $4)`,
+      [body.conversation_id, message, reply, JSON.stringify(attachments)],
+    );
+    await query(`UPDATE ${TABLES.CONVERSATIONS} SET updated_at = NOW() WHERE id = $1`, [body.conversation_id]);
+    return jsonResponse({ message: reply, attachments }, 200, req.origin);
+  }
   if (body.yes_no_answer !== undefined) {
     const answer = applyBinaryAnswer(turn, body.yes_no_answer);
     if (!answer) return errorResponse('Please choose an answer to a question in this conversation.', 400, req.origin);
     body.message = `Question: ${answer.question} Answer: ${YES_NO_OPTIONS.find(option => option.value === answer.answer)!.label}.`;
   }
-  if (body.yes_no_answer === undefined) {
+  if (body.yes_no_answer === undefined && body.rider_answers === undefined) {
     applyTypedBinaryAnswer(turn, body.message);
     updateTripTime(turn, body.message);
   }
-  const suppliedDate = dateFromMessage(body.message);
+  const suppliedDate = body.rider_answers === undefined ? dateFromMessage(body.message) : null;
   if (suppliedDate) turn.travelDate = suppliedDate;
-  applyUserDestination(turn, body.message);
+  if (body.rider_answers === undefined) applyUserDestination(turn, body.message);
   const selectedAgeRange = getAgeRange(body.age_range)?.id || ageRangeFromMessage(body.message);
   if (selectedAgeRange) turn.riderEligibility = mergeAgeFacts(turn.riderEligibility, { age_range: selectedAgeRange });
   else {
@@ -333,6 +415,8 @@ export const handler = createHandler(async (req) => {
     if (exactAge !== null) turn.riderEligibility = mergeAgeFacts(turn.riderEligibility, { age: exactAge });
   }
   let systemPrompt = `${SYSTEM_PROMPT}\n\n${buildCurrentTimeBlock()}\n\n${buildRiderFactsBlock(turn.riderEligibility)}\n${binaryFactsBlock(turn)}\nDestination verification state: ${JSON.stringify(turn.destinationVerification || null)}. If pending or verified, do not search providers until the rider confirms a destination. Present candidate choices or allow manual address entry. Only user_provided state records rider confirmation.`;
+  if (turn.pickupUnconfirmed) systemPrompt += `\nPickup is pending. Ask the rider to confirm the pickup address before a provider search.`;
+  if (turn.confirmedPickup) systemPrompt += `\nConfirmed pickup: ${JSON.stringify(turn.confirmedPickup)}.`;
   systemPrompt += `\n\n${travelDateBlock(turn.travelDate)}`;
   systemPrompt += `\n\n${tripTimeFactsBlock(turn)}`;
 
@@ -514,7 +598,7 @@ export const handler = createHandler(async (req) => {
   // A failed provider tool call still needs usable age buttons. Also cover a
   // model asking the age question in prose without calling ask_age_range.
   const asksAge = /(?:which|what|your|select|choose|share|provide|tell me|how old)[^.!?\n]{0,90}\b(?:age|old)\b|\bage[^.!?\n]{0,40}(?:range|group|band|\?)/i.test(finalResponse);
-  if (!ageBounds(turn.riderEligibility) && !turn.riderEligibility.declined &&
+  if (!ageBounds(turn.riderEligibility) && !turn.riderEligibility.declined && !turn.riderEligibility.age_declined &&
       (searchedThisTurn || asksAge) && !responseAttachments.some(item => item.type === 'age_choices')) {
     responseAttachments.push({ type: 'age_choices', data: ageChoiceData() });
   }
@@ -547,8 +631,36 @@ export const handler = createHandler(async (req) => {
       item.type === 'route_planner' && ['transit', 'bicycling'].includes(String((item.data as { mode?: unknown })?.mode)))) {
     finalResponse = 'Use the button below to plan your trip in Google Maps.';
   }
+  const locationsPending = turn.pickupUnconfirmed ||
+    Boolean(turn.confirmedPickup && ['pending', 'verified'].includes(turn.destinationVerification?.status || ''));
+  const hasTimeChoices = responseAttachments.some(item => item.type === 'time_choices');
+  if (locationsPending || hasTimeChoices || dateClarification) {
+    for (let index = responseAttachments.length - 1; index >= 0; index--) {
+      if (['age_choices', 'yes_no_choices'].includes(responseAttachments[index].type)) responseAttachments.splice(index, 1);
+    }
+  }
+  if (locationsPending && !dateClarification && !responseAttachments.some(item => item.type === 'address_search')) {
+    finalResponse = turn.pickupUnconfirmed
+      ? 'Please confirm your pickup location using the address choices above, or enter a different address.'
+      : 'Please confirm your destination using the address choices above, or enter a different address.';
+  }
+  const age = responseAttachments.some(item => item.type === 'age_choices');
+  const questionIds = ((responseAttachments.find(item => item.type === 'yes_no_choices')?.data as
+    { questions: { id: string }[] } | undefined)?.questions || []).map(question => question.id);
+  const residence = !contextLimited && !dateClarification && !locationsPending && !hasTimeChoices && !turn.riderEligibility.residence_city?.trim() &&
+    /\b(?:what|which) city do you (?:live in|live|reside in)\?/i.test(finalResponse);
+  turn.answerGroup = age || questionIds.length || residence
+    ? { id: randomUUID(), questionIds, age, residence }
+    : undefined;
+  if (turn.answerGroup) {
+    responseAttachments.push({ type: 'rider_answer_group', data: turn.answerGroup });
+    if (responseAttachments.every(item => ['age_choices', 'yes_no_choices', 'rider_answer_group'].includes(item.type))) {
+      const questions = [age ? AGE_RANGE_QUESTION : '', residence ? 'What city do you live in?' : ''].filter(Boolean);
+      finalResponse = [...questions, 'Complete the questions below, then select Send answers.'].join(' ');
+    }
+  }
   finalResponse = softenEligibilityClaims(finalResponse);
-  await saveTurnContext(body.conversation_id, turn);
+  await saveTurnContext(body.conversation_id, turn, Boolean(turn.answerGroup || body.rider_answers));
 
   // Save assistant response
   if (finalResponse) {

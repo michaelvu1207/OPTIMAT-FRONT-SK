@@ -8,7 +8,7 @@ import { resolveTravelDate, type TravelDateState } from './travel-date.js';
  */
 
 import { eligibilityField, registerQuestion, YES_NO_OPTIONS, type BinaryQuestion } from './yes-no.js';
-import { explicitlyRequestedWebSearch, destinationAddressAllowed, buildAddressQuery, needsDepartmentVerification, selectablePlace, verifyDestination, type AddressSearchInput, type LocationContext } from './destination.js';
+import { explicitlyRequestedWebSearch, destinationAddressAllowed, sameConfirmedAddress, buildAddressQuery, needsDepartmentVerification, selectablePlace, verifyDestination, type AddressSearchInput, type LocationContext } from './destination.js';
 import { riderProviderDetails } from './provider-details.js';
 import { queryRows, TABLES } from '../_shared/db.js';
 import { getApiKeys } from '../_shared/secrets.js';
@@ -32,6 +32,7 @@ export type RiderFact = 'age' | 'disabled' | 'ada_paratransit_eligible' | 'veter
 export interface RiderEligibility {
   age?: number | null;
   age_range?: AgeRangeId | null;
+  age_declined?: boolean;
   disabled?: boolean | null;
   ada_paratransit_eligible?: boolean | null;
   veteran?: boolean | null;
@@ -55,6 +56,7 @@ export interface AssessEligibilityParams {
 export interface TurnContext extends LocationContext, TripTimeContext {
   travelDate?: TravelDateState;
   binaryQuestions?: BinaryQuestion[];
+  answerGroup?: { id: string; questionIds: string[]; age: boolean; residence: boolean };
   riderEligibility: RiderEligibility;
   lastSearch: null | {
     candidates: Record<string, unknown>[];
@@ -458,6 +460,7 @@ export function missingRequiredRiderFacts(rider: RiderEligibility): Array<'age' 
 export function requiredRiderQuestion(rider: RiderEligibility): string | null {
   const missing = missingRequiredRiderFacts(rider);
   if (!missing.length) return null;
+  if (rider.age_declined && missing.includes('age')) return 'I cannot check trip options without age information. You can still ask about individual providers.';
   if (rider.declined) return 'An age range and city of residence are needed to check trip options. You do not need to share an exact age. I cannot complete this search without those details.';
   if (missing.length === 2) return `${AGE_RANGE_QUESTION} What city do you live in?`;
   return missing[0] === 'age'
@@ -480,6 +483,9 @@ export async function executeFindProviders(
   apiKey: string,
   turn: TurnContext,
 ): Promise<ToolResult> {
+  if (turn.pickupUnconfirmed || (turn.confirmedPickup && !sameConfirmedAddress(turn.confirmedPickup, params.source_address))) {
+    return { success: false, error: 'Use the rider-confirmed pickup address before searching for providers.' };
+  }
   if (!destinationAddressAllowed(turn, params.destination_address)) {
     return { success: false, error: 'The destination is pending or does not match its confirmed street address. Use verify_destination_address or the explicit rider-provided address. Do not search providers using another building.' };
   }
@@ -488,7 +494,7 @@ export async function executeFindProviders(
   const suppliedFacts = { ...(params.rider_eligibility || {}) };
   delete suppliedFacts.declined_facts; // Field refusals are owned by explicit rider answers.
   if (turn.riderEligibility.declined_facts?.length) delete suppliedFacts.declined;
-  if (ageBounds(turn.riderEligibility)) {
+  if (ageBounds(turn.riderEligibility) || turn.riderEligibility.age_declined) {
     delete suppliedFacts.age;
     delete suppliedFacts.age_range;
   }
@@ -926,6 +932,7 @@ export async function executeTool(
         : { success: true, data: { questions: [], message: 'This question is already answered or is not a valid binary question. Continue without asking it again.' } };
     }
     case 'ask_age_range':
+      if (turn.riderEligibility.age_declined) return { success: true, data: { known: true, message: 'The rider chose not to provide age information. Do not ask again.' } };
       return ageBounds(turn.riderEligibility)
         ? { success: true, data: { known: true, message: 'Age information is already known. Reuse it and ask only for remaining trip details.' } }
         : { success: true, data: ageChoiceData() };

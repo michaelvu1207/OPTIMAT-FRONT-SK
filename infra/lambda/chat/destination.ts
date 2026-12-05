@@ -16,6 +16,8 @@ export interface DestinationState {
 }
 export interface LocationContext {
   webSearchUsed?: boolean;
+  pickupUnconfirmed?: boolean;
+  confirmedPickup?: string;
   locationMessages?: string[];
   destinationVerification?: DestinationState;
 }
@@ -92,9 +94,9 @@ export function selectablePlace(place: AwsPlace): boolean {
 }
 const words = (value: string) => value.toLowerCase().match(/[a-z0-9]+/g) || [];
 function streetKey(value: string): string {
-  return words(value).map(word => ({ lane: 'ln', road: 'rd', street: 'st', avenue: 'ave', boulevard: 'blvd', drive: 'dr', court: 'ct', place: 'pl' }[word] || word)).join(' ');
+  return words(value).map(word => ({ lane: 'ln', road: 'rd', street: 'st', avenue: 'ave', boulevard: 'blvd', drive: 'dr', court: 'ct', place: 'pl', circle: 'cir', terrace: 'ter', parkway: 'pkwy', highway: 'hwy', trail: 'trl' }[word] || word)).join(' ');
 }
-const STREET = /\b\d{1,6}[A-Za-z]?[ \t]+(?:[A-Za-z0-9][A-Za-z0-9.'-]*[ \t]+){1,7}(?:Lane|Ln|Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Drive|Dr|Court|Ct|Place|Pl)\b/gi;
+const STREET = /\b\d{1,6}[A-Za-z]?[ \t]+(?:[A-Za-z0-9][A-Za-z0-9.'-]*[ \t]+){1,7}(?:Lane|Ln|Road|Rd|Street|St|Avenue|Ave|Boulevard|Blvd|Drive|Dr|Court|Ct|Place|Pl|Circle|Cir|Way|Terrace|Ter|Parkway|Pkwy|Highway|Hwy|Trail|Trl)\b/gi;
 
 function extractLocation(source: { title: string; content: string }, query: string): { street: string; city: string; address: string; building?: string } | null {
   const title = source.title.toLowerCase();
@@ -219,19 +221,34 @@ export function destinationAddressAllowed(context: LocationContext, address: str
   if (!state) return true;
   if (typeof address !== 'string') return false;
   if (state.status !== 'user_provided' || !state.address) return false;
-  const street = state.address.match(STREET)?.[0];
-  if (!street || !(address.match(STREET) || []).some(candidate => streetKey(candidate) === streetKey(street))) return false;
-  const tail = state.address.slice(state.address.indexOf(street) + street.length);
+  return sameConfirmedAddress(state.address, address);
+}
+
+export function sameConfirmedAddress(confirmed: string, candidate: string): boolean {
+  if (typeof candidate !== 'string') return false;
+  const street = confirmed.match(STREET)?.[0];
+  if (!street) return normalized(confirmed) === normalized(candidate);
+  if (!(candidate.match(STREET) || []).some(part => streetKey(part) === streetKey(street))) return false;
+  const tail = confirmed.slice(confirmed.indexOf(street) + street.length);
   const city = tail.split(',').map(value => value.trim()).find(Boolean);
-  return !city || normalized(address).includes(normalized(city));
+  return !city || normalized(candidate).includes(normalized(city));
 }
 
 export function applyUserDestination(context: LocationContext, message: string): void {
   // An explicit rider-provided destination can resolve a prior uncertainty.
   // It is never labeled as official verification.
-  if (/\bfrom\b.+\bto\b/i.test(message)) context.destinationVerification = undefined;
+  if (/\bfrom\b.+\bto\b/i.test(message)) {
+    context.destinationVerification = undefined;
+    context.pickupUnconfirmed = false;
+    context.confirmedPickup = undefined;
+  }
+  const pickup = message.match(/^Use ([\s\S]+?) as my pickup[.!]?$/i);
+  if (pickup && (context.pickupUnconfirmed || context.confirmedPickup) && /\b\d+[A-Za-z]?\s+\S+/.test(pickup[1])) {
+    context.pickupUnconfirmed = false;
+    context.confirmedPickup = pickup[1];
+  }
   const selection = message.match(/^Use ([\s\S]+?) as my destination[.!]?$/i);
-  if (selection && selection[1].match(STREET)) {
+  if (selection && /\b\d+[A-Za-z]?\s+\S+/.test(selection[1])) {
     context.destinationVerification = { status: 'user_provided', query: selection[1], address: selection[1] };
   }
 }

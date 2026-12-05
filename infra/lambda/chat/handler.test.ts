@@ -4,6 +4,7 @@ import pg from 'pg';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { GeoPlacesClient } from '@aws-sdk/client-geo-places';
 import { handler } from './index.js';
+import { executeFindProviders } from './tools.js';
 import { MAX_MODEL_REQUEST_BYTES } from './model-payload.js';
 
 test('server date and typed refusal override incorrect model search arguments and persist', async (t) => {
@@ -206,8 +207,7 @@ test('Walnut Creek full handler asks both mandatory facts even when the model ig
   const result = await sendLocalMessage('Hi, I am planning a trip from 317 Dogwood Dr in Walnut Creek to 301 Lennon Lane in Walnut Creek and am departing tomorrow at 12pm and returning at 2pm.');
   assert.match(result.message, /Which age range.*What city/);
   assert.doesNotMatch(result.message, /ADA/);
-  assert.equal(result.attachments.length, 1);
-  assert.equal(result.attachments[0].type, 'age_choices');
+  assert.deepEqual(result.attachments.map((item: any) => item.type), ['age_choices', 'rider_answer_group']);
   assert.deepEqual(result.attachments[0].data.options.map((x: any) => x.id), ['under_18', '18_49', '50_54', '55_59', '60_64', '65_plus']);
 });
 
@@ -227,7 +227,7 @@ test('button selections are saved as age ranges before the model answers', async
   const result = await sendLocalMessage('My age range is 60–64.', '60_64');
   assert.equal(result.attachments.some((x: any) => x.type === 'age_choices'), false);
   const saved = queries.find(x => x.sql.startsWith('INSERT INTO optimat.chat_trip_state'));
-  assert.deepEqual(JSON.parse(saved!.values[1]), { rider_eligibility: { age_range: '60_64' } });
+  assert.deepEqual(JSON.parse(saved!.values[1]).rider_eligibility, { age_range: '60_64' });
 });
 
 test('prose age questions get buttons without requiring a tool call', async (t) => {
@@ -244,8 +244,7 @@ test('the age-choice tool returns one structured choice set', async (t) => {
     ? toolResponse('ask_age_range', {})
     : { stopReason: 'end_turn', output: { message: { content: [{ text: 'Choose the age range that applies to you.' }] } } }) as any);
   const result = await sendLocalMessage('I need to find a ride.');
-  assert.equal(result.attachments.length, 1);
-  assert.equal(result.attachments[0].type, 'age_choices');
+  assert.deepEqual(result.attachments.map((item: any) => item.type), ['age_choices', 'rider_answer_group']);
   assert.equal(result.attachments[0].data.options.length, 6);
 });
 
@@ -327,8 +326,7 @@ test('binary tool groups survive compaction and prose fallback deduplicates them
     return { stopReason: 'end_turn', output: { message: { content: [{ text: 'Do you have a disability? Are you a veteran?' }] } } };
   }) as any);
   const result = await sendLocalMessage('Help me check eligibility.');
-  assert.equal(result.attachments.length, 1);
-  assert.equal(result.attachments[0].type, 'yes_no_choices');
+  assert.deepEqual(result.attachments.map((item: any) => item.type), ['yes_no_choices', 'rider_answer_group']);
   assert.equal(result.attachments[0].data.questions.length, 2);
 });
 
@@ -465,4 +463,75 @@ test('ambiguous noon trip gets time buttons before the model can search or guess
   const result = await sendLocalMessage('I need a ride from Danville Community Center to 320 Lennon Lane, Walnut Creek, on November 12, 2026 at noon.');
   assert.deepEqual(result.attachments.map((item: any) => item.type), ['time_choices']);
   assert.match(result.message, /pickup time or arrival time/);
+});
+
+test('the current answer group rejects omissions, duplicates and stale IDs before inference or persistence', async t => {
+  const stored = mockStatefulConversation(t);
+  let modelCalls = 0;
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async () => {
+    const text = ++modelCalls === 1
+      ? 'Which age range are you in? What city do you live in? Do you have a disability? Are you a veteran?'
+      : 'Thank you for the answers.';
+    return { stopReason: 'end_turn', output: { message: { content: [{ text }] } } };
+  }) as any);
+  const reply = await sendLocalMessage('Help me check options.');
+  const group = reply.attachments.find((item: any) => item.type === 'rider_answer_group').data;
+  assert.equal(group.age, true);
+  assert.equal(group.residence, true);
+  assert.equal(group.questionIds.length, 2);
+  const complete = {
+    group_id: group.id, age: 'declined', residence: 'Richmond',
+    binary: [{ question_id: group.questionIds[0], answer: 'declined' }, { question_id: group.questionIds[1], answer: 'yes' }],
+  };
+  const submit = async (rider_answers: unknown) => handler({
+    requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+    body: JSON.stringify({ conversation_id: 'local-test', message: 'My answers', rider_answers }),
+  } as any) as Promise<{ statusCode: number }>;
+  for (const invalid of [
+    { ...complete, age: undefined }, { ...complete, residence: '  ' },
+    { ...complete, binary: complete.binary.slice(0, 1) },
+    { ...complete, binary: [complete.binary[0], complete.binary[0]] },
+    { ...complete, group_id: 'older-group' },
+  ]) assert.equal((await submit(invalid)).statusCode, 400);
+  assert.equal(modelCalls, 1);
+  assert.deepEqual(stored().rider_eligibility, {});
+  assert.equal((await submit(complete)).statusCode, 200);
+  assert.equal(stored().rider_eligibility.age_declined, true);
+  assert.equal(stored().rider_eligibility.age_range, undefined);
+  assert.equal(stored().rider_eligibility.residence_city, 'Richmond');
+  assert.equal(stored().rider_eligibility.disabled, null);
+  assert.equal(stored().rider_eligibility.veteran, true);
+  assert.equal((await submit(complete)).statusCode, 400);
+});
+
+test('the trip form requires both locations and returns unconfirmed address choices without model inference', async t => {
+  const stored = mockStatefulConversation(t, { travel_date: { iso: '2026-12-12' }, trip_time: { pickup: 'noon' } });
+  const model = t.mock.method(BedrockRuntimeClient.prototype, 'send', async () => {
+    throw new Error('Trip form should only resolve location choices');
+  });
+  const places = t.mock.method(GeoPlacesClient.prototype, 'send', async () => ({ ResultItems: [] }));
+  const submit = async (trip_locations: unknown) => handler({
+    requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+    body: JSON.stringify({ conversation_id: 'local-test', message: 'My trip', trip_locations }),
+  } as any) as Promise<{ statusCode: number; body: string }>;
+  assert.equal((await submit({ pickup: 'Library', destination: '   ' })).statusCode, 400);
+  assert.equal(places.mock.callCount(), 0);
+  const response = await submit({ pickup: 'Danville Community Center', destination: 'Walnut Creek Library' });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body).attachments.map((item: any) => [item.type, item.data.role]),
+    [['address_search', 'pickup'], ['address_search', 'destination']]);
+  assert.equal(places.mock.callCount(), 2);
+  assert.equal(model.mock.callCount(), 0);
+  assert.equal(stored().pickup_unconfirmed, true);
+  assert.equal(stored().destination_verification.status, 'pending');
+  assert.equal(stored().travel_date, undefined);
+  assert.equal(stored().trip_time, undefined);
+  const turn = { riderEligibility: {}, pickupUnconfirmed: true, lastSearch: null, latestAssessment: null };
+  const request = { source_address: '1 Main St, Danville', destination_address: '2 Main St, Walnut Creek' } as Parameters<typeof executeFindProviders>[0];
+  assert.match((await executeFindProviders(request, 'test', turn)).error || '', /confirmed pickup/i);
+  assert.match((await executeFindProviders(request, 'test', { ...turn, pickupUnconfirmed: false, confirmedPickup: '9 Main St, Danville' })).error || '', /confirmed pickup/i);
+  assert.match((await executeFindProviders(request, 'test', {
+    ...turn, pickupUnconfirmed: false, confirmedPickup: '1 Main Street, Danville',
+    destinationVerification: { status: 'pending', query: 'Library' },
+  })).error || '', /destination is pending/i);
 });

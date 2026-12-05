@@ -10,7 +10,7 @@ export const AGE_RANGES = [
 ] as const;
 
 export type AgeRangeId = typeof AGE_RANGES[number]['id'];
-export type AgeFacts = { age?: number | null; age_range?: AgeRangeId | null };
+export type AgeFacts = { age?: number | null; age_range?: AgeRangeId | null; age_declined?: boolean };
 
 export function getAgeRange(id: unknown) {
   return AGE_RANGES.find(range => range.id === id) || null;
@@ -26,8 +26,13 @@ export function ageBounds(facts: AgeFacts): { min: number; max: number } | null 
 
 export function mergeAgeFacts<T extends AgeFacts>(stored: T, incoming: T): T {
   const merged = { ...stored, ...incoming };
-  if (getAgeRange(incoming.age_range)) delete merged.age;
-  else if (Number.isInteger(incoming.age) && Number(incoming.age) >= 0 && Number(incoming.age) <= 120) delete merged.age_range;
+  if (getAgeRange(incoming.age_range)) {
+    delete merged.age;
+    delete merged.age_declined;
+  } else if (Number.isInteger(incoming.age) && Number(incoming.age) >= 0 && Number(incoming.age) <= 120) {
+    delete merged.age_range;
+    delete merged.age_declined;
+  }
   return merged;
 }
 

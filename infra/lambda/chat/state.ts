@@ -10,6 +10,9 @@ type StoredTripState = {
   travel_date?: TravelDateState;
   rider_eligibility?: RiderEligibility;
   binary_questions?: BinaryQuestion[];
+  answer_group?: TurnContext['answerGroup'];
+  pickup_unconfirmed?: boolean;
+  confirmed_pickup?: string;
   destination_verification?: DestinationState;
   trip_time?: TripTimeState;
   [key: string]: unknown;
@@ -27,6 +30,9 @@ export async function loadTurnContext(conversationId: string): Promise<TurnConte
     }
     return {
       riderEligibility: (trip as StoredTripState).rider_eligibility || {},
+      answerGroup: (trip as StoredTripState).answer_group,
+      pickupUnconfirmed: (trip as StoredTripState).pickup_unconfirmed,
+      confirmedPickup: (trip as StoredTripState).confirmed_pickup,
       binaryQuestions: (trip as StoredTripState).binary_questions || [],
       destinationVerification: (trip as StoredTripState).destination_verification,
       travelDate: (trip as StoredTripState).travel_date,
@@ -44,6 +50,7 @@ export async function loadTurnContext(conversationId: string): Promise<TurnConte
 
 export function buildRiderFactsBlock(rider: RiderEligibility): string {
   const facts: string[] = [];
+  if (rider.age_declined) facts.push('age was declined; do not ask again');
   if (Number.isFinite(rider.age)) facts.push(`age=${rider.age}`);
   const range = getAgeRange(rider.age_range);
   if (range) facts.push(`age_range=${range.id} (${range.label}; minimum ${range.min}${range.max === null ? ', no upper limit' : `, maximum ${range.max}`}; exact age is unknown and must not be invented)`);
@@ -92,7 +99,7 @@ export function buildCurrentTimeBlock(now = new Date()): string {
   ].join('\n');
 }
 
-export async function saveTurnContext(conversationId: string, turn: TurnContext): Promise<void> {
+export async function saveTurnContext(conversationId: string, turn: TurnContext, requireSaved = false): Promise<void> {
   try {
     await query(
       `INSERT INTO ${TABLES.CHAT_TRIP_STATE} AS stored_state (conversation_id, trip, last_search, updated_at)
@@ -103,11 +110,13 @@ export async function saveTurnContext(conversationId: string, turn: TurnContext)
          updated_at = NOW()`,
       [
         conversationId,
-        JSON.stringify({ rider_eligibility: turn.riderEligibility, ...(turn.travelDate ? { travel_date: turn.travelDate } : {}), ...(turn.binaryQuestions?.length ? { binary_questions: turn.binaryQuestions } : {}), ...(turn.destinationVerification ? { destination_verification: turn.destinationVerification } : {}), ...(turn.tripTime && (turn.tripTime.pending || turn.tripTime.pickup || turn.tripTime.arrival) ? { trip_time: turn.tripTime } : {}) }),
+        JSON.stringify({ rider_eligibility: turn.riderEligibility,
+          answer_group: turn.answerGroup, pickup_unconfirmed: turn.pickupUnconfirmed, confirmed_pickup: turn.confirmedPickup, ...(turn.travelDate ? { travel_date: turn.travelDate } : {}), ...(turn.binaryQuestions?.length ? { binary_questions: turn.binaryQuestions } : {}), ...(turn.destinationVerification ? { destination_verification: turn.destinationVerification } : {}), ...(turn.tripTime && (turn.tripTime.pending || turn.tripTime.pickup || turn.tripTime.arrival) ? { trip_time: turn.tripTime } : {}) }),
         turn.latestAssessment ? JSON.stringify(turn.latestAssessment) : null,
       ],
     );
   } catch (error) {
+    if (requireSaved) throw error;
     console.warn('Unable to save chat trip state', error);
   }
 }

@@ -22,16 +22,16 @@ try {
       if (url.pathname.endsWith('/chat')) {
         const body = route.request().postDataJSON();
         requests.push(body);
-        if (body.age_range) {
+        if (body.rider_answers) {
           await new Promise(resolve => setTimeout(resolve, 150));
           if (rejectFirst) {
             rejectFirst = false;
             return route.fulfill({ status: 500, json: { error: 'Could not save age range. Please try again.' } });
           }
-          return route.fulfill({ json: { message: 'Thanks. What city do you live in?', attachments: [], age_range: body.age_range } });
+          return route.fulfill({ json: { message: 'Thanks. What city do you live in?', attachments: [], age_range: body.rider_answers.age } });
         }
         if (body.message === 'I am 70 years old.') return route.fulfill({ json: { message: 'Thanks for the correction.', attachments: [], age_range: null } });
-        return route.fulfill({ json: { message: 'Which age range are you in?', attachments: [{ type: 'age_choices', data: { options } }], age_range: null } });
+        return route.fulfill({ json: { message: 'Which age range are you in?', attachments: [{ type: 'age_choices', data: { options } }, { type: 'rider_answer_group', data: { id: 'age-group', age: true, questionIds: [], residence: false } }], age_range: null } });
       }
       return route.fulfill({ json: [] });
     });
@@ -41,44 +41,31 @@ try {
     await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
     await input.fill('I need a ride');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    const choices = page.locator('[data-age-choices]');
-    await choices.waitFor();
-    assert.equal(await choices.getByRole('button').count(), 6);
-    assert.equal(await choices.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
-    await choices.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(350);
-    await page.screenshot({ path: `/tmp/optimat-age-choices-${viewport.width}.png` });
+    const form = page.getByRole('form', { name: 'Rider questions' });
+    const age = form.getByRole('group', { name: 'Choose your age range' });
+    await form.waitFor();
+    assert.equal(await age.getByRole('button').count(), 7);
+    assert.equal(await form.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
+    const send = form.getByRole('button', { name: 'Send answers' });
+    assert.equal(await send.isDisabled(), true);
     await input.fill('Keep my draft');
-    const band = choices.getByRole('button', { name: '60–64', exact: true });
-    await band.focus();
-    await page.keyboard.press('Enter');
-    await choices.getByRole('button', { name: '60–64, confirming', exact: true }).waitFor();
-    assert.equal(await choices.getByRole('button', { name: '65+', exact: true }).isDisabled(), true);
+    const band = age.getByRole('button', { name: '60–64', exact: true });
+    await band.press('Enter');
+    assert.equal(await band.getAttribute('aria-pressed'), 'true');
+    assert.equal(requests.length, 1, 'Selecting an answer does not submit');
+    await send.click();
     await page.getByRole('alert').filter({ hasText: 'Could not save age range' }).waitFor();
-    assert.equal(await band.isEnabled(), true);
-    await band.click();
-    await choices.getByRole('button', { name: '60–64, selected', exact: true }).waitFor();
-    assert.equal(requests[2].message, 'My age range is 60–64.');
-    assert.equal(requests[2].age_range, '60_64');
-    assert.equal(requests[2].conversation_id, 'age-test');
+    assert.equal(await band.getAttribute('aria-pressed'), 'true');
+    assert.equal(await send.isEnabled(), true);
+    await age.getByRole('button', { name: '65+', exact: true }).click();
+    await send.click();
+    await page.getByText('Answers sent.', { exact: true }).waitFor();
+    assert.deepEqual(requests.at(-1).rider_answers, { group_id: 'age-group', age: '65_plus', binary: [] });
     assert.equal(await input.inputValue(), 'Keep my draft');
-    for (const option of options.filter(x => x.id !== '60_64')) {
-      await choices.getByRole('button', { name: option.label, exact: true }).click();
-      await choices.getByRole('button', { name: `${option.label}, selected`, exact: true }).waitFor();
-      assert.equal(requests.at(-1).age_range, option.id);
-      assert.equal(requests.at(-1).message, `My age range is ${option.label}.`);
-      assert.equal(await input.inputValue(), 'Keep my draft');
-      assert.equal(await choices.getByRole('button', { name: '60–64', exact: true }).isEnabled(), true);
-    }
-    assert.equal(requests.length, 8, 'One chat turn per selection attempt');
-    await input.fill('I am 70 years old.');
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await page.getByText('Thanks for the correction.', { exact: true }).waitFor();
-    assert.equal(await choices.getByRole('button', { name: /, selected$/ }).count(), 0, 'Typed age corrections must clear stale band selection');
+    assert.equal(await send.count(), 0);
     await page.getByRole('button', { name: 'New Chat', exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
-    assert.equal(await page.locator('[data-age-choices]').count(), 0);
-    console.log(`PASS ${viewport.width}: six age options, keyboard selection, structured band ID, draft preservation, retry, corrections, no clipping, new-chat reset`);
+    assert.equal(await form.count(), 0);
+    console.log(`PASS ${viewport.width}: age options, keyboard, retry, changing choices, draft preservation and reset`);
     await page.close();
   }
 } finally {
