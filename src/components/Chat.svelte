@@ -141,12 +141,15 @@
         return messageAttachments.get(messageId) || [];
     }
 
-    function getAddressPlaces(messageId) {
-        const attachments = getMessageAttachments(messageId);
-        const places = attachments.filter(att => att.type === 'address_search').flatMap(att => {
-            const data = safeParseAttachmentData(att.data) || {};
-            return Array.isArray(data.places) ? data.places : [];
-        });
+    function addressChoiceKey(place) {
+        const normalize = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+        return JSON.stringify([place.role, normalize(place.address), normalize(place.name), normalize(place.building)]);
+    }
+
+    function getAddressPlaces(attachments) {
+        const places = attachments.flatMap(data => Array.isArray(data.places)
+            ? data.places.map(place => ({ ...place, role: place?.role || data.role }))
+            : []);
         const normalized = places.map((place) => ({
             address: place?.formattedAddress || place?.address || '',
             name: place?.displayName?.text || place?.name || '',
@@ -159,15 +162,39 @@
             verificationStatus: place?.verification_status || null
         })).filter((p) => p.address);
         normalized.sort((a, b) => Number(b.verificationStatus === 'official') - Number(a.verificationStatus === 'official'));
-        return normalized.filter((place, index) =>
-            normalized.findIndex((candidate) => candidate.address === place.address && candidate.name === place.name && candidate.role === place.role) === index
-        );
+        return normalized;
     }
 
-    function getDestinationVerification(messageId) {
-        return getMessageAttachments(messageId).filter(att => att.type === 'address_search')
-            .map(att => safeParseAttachmentData(att.data) || {})
-            .find(data => data.role === 'destination' && ['verification_required', 'confirmation_required'].includes(data.status));
+    function buildAddressCards(chatMessages, attachmentsByMessage) {
+        const cards = new Map();
+        const seen = new Set();
+        // Walk newest first so a reissued candidate appears with the current answer.
+        for (const message of [...chatMessages].reverse()) {
+            const searches = (attachmentsByMessage.get(message.id) || [])
+                .filter(item => item.type === 'address_search')
+                .map(item => safeParseAttachmentData(item.data) || {});
+            if (!searches.length) continue;
+            const candidates = getAddressPlaces(searches);
+            const visibleCounts = new Map();
+            const places = candidates.filter(place => {
+                const key = addressChoiceKey(place);
+                const count = visibleCounts.get(place.role) || 0;
+                if (seen.has(key) || count >= 5) return false;
+                seen.add(key);
+                visibleCounts.set(place.role, count + 1);
+                return true;
+            });
+            const hasDestination = places.some(place => place.role === 'destination');
+            const destinationHadCandidates = candidates.some(place => place.role === 'destination');
+            cards.set(message.id, {
+                places,
+                pendingDestination: (hasDestination || !destinationHadCandidates) && searches.some(data =>
+                    data.role === 'destination' && ['verification_required', 'confirmation_required'].includes(data.status)
+                ),
+                showManualEntry: places.length > 0 || candidates.length === 0,
+            });
+        }
+        return cards;
     }
 
     let manualAddressMessageId = null;
@@ -189,14 +216,17 @@
         if (sent) manualAddressMessageId = null;
     }
 
-    async function selectAddressPlace(messageId, place, role) {
+    function addressChoiceLabel(place) {
+        return [place.name !== place.address ? place.name : '', place.building, place.address].filter(Boolean).join(', ');
+    }
+
+    async function selectAddressPlace(place, role) {
         if (loading || !serverOnline || initializing || !conversationId || isViewingExample || !place.selectable) return;
         const selectedConversationId = conversationId;
         const previous = selectedAddresses.get(role);
-        selectedAddresses = new Map(selectedAddresses).set(role, { messageId, address: place.address, pending: true });
+        selectedAddresses = new Map(selectedAddresses).set(role, { key: addressChoiceKey(place), pending: true });
         const label = role === 'pickup' ? 'pickup' : 'destination';
-        const name = place.name && place.name !== place.address ? `${place.name}, ` : '';
-        const sent = await handleSubmit(`Use ${name}${place.address} as my ${label}.`);
+        const sent = await handleSubmit(`Use ${addressChoiceLabel(place)} as my ${label}.`);
         if (conversationId !== selectedConversationId) return;
         if (!sent) {
             const restored = new Map(selectedAddresses);
@@ -205,7 +235,7 @@
             selectedAddresses = restored;
             return;
         }
-        selectedAddresses = new Map(selectedAddresses).set(role, { messageId, address: place.address, pending: false });
+        selectedAddresses = new Map(selectedAddresses).set(role, { key: addressChoiceKey(place), pending: false });
         responseAnnouncement = `${role === 'pickup' ? 'Pickup' : 'Destination'} selected: ${place.address}. New response available in the conversation.`;
         dispatch('addressFound', {
             address: place.address,
@@ -369,6 +399,7 @@
     // Enhanced attachment handling
     let messageAttachments = new Map(); // Map message IDs to their attachments
     let selectedAddresses = new Map(); // Latest explicitly confirmed address for each trip role.
+    $: addressCardsByMessage = buildAddressCards(messages, messageAttachments);
     let tripFormOpen = false;
     let tripPickup = '';
     let tripDestination = '';
@@ -393,6 +424,7 @@
       const cid = conversationId;
       if (await handleSubmit(`I need a ride from ${pickup} to ${destination}.`, { tripLocations: { pickup, destination } }) &&
           cid === conversationId) {
+        selectedAddresses = new Map();
         tripFormOpen = false;
         tripPickup = '';
         tripDestination = '';
@@ -2240,8 +2272,8 @@
 
               {#if hasAttachments(message.id)}
                 {@const providerSearchProgress = getProviderSearchProgress(message.id)}
-                {@const addressPlaces = getAddressPlaces(message.id)}
-                {@const pendingDestination = getDestinationVerification(message.id)}
+                {@const addressCard = addressCardsByMessage.get(message.id)}
+                {@const addressPlaces = addressCard?.places || []}
                 {@const providerInfo = getAttachmentData(message.id, 'provider_info')}
                 {@const webSearch = getAttachmentData(message.id, 'web_search')}
                 {@const binaryChoices = getAttachmentData(message.id, 'yes_no_choices')}
@@ -2321,7 +2353,7 @@
                     </div>
                   {/if}
 
-                  {#if pendingDestination}
+                  {#if addressCard?.pendingDestination}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm text-foreground" role="status" data-destination-pending>
                       <h3 class="font-semibold">Destination not yet confirmed</h3>
                       <p class="mt-2">Please confirm one of the possible locations below, or enter another address. A map match does not confirm the exact department or building.</p>
@@ -2332,7 +2364,7 @@
                     <div class="rounded-lg border border-border/60 bg-background/60 px-3 py-2">
                       <div class="text-sm font-semibold text-foreground mb-1">Choose a location</div>
                       <div class="flex flex-col gap-2">
-                        {#each addressPlaces.filter((place, index) => addressPlaces.slice(0, index).filter(previous => previous.role === place.role).length < 5) as place (`${place.name}|${place.address}|${place.role}`)}
+                        {#each addressPlaces as place (addressChoiceKey(place))}
                           <div class="rounded-md bg-muted/60 p-3 text-sm text-foreground" data-address-choice={place.address}>
                             {#if place.name && place.name !== place.address}
                               <div class="font-semibold break-words">{place.name}</div>
@@ -2347,17 +2379,17 @@
                             {:else if !place.selectable}
                               <p class="mt-2">Destination not yet confirmed. This result does not verify the requested facility or department.</p>
                             {:else if !isViewingExample}
-                              <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label={`${place.name && place.name !== place.address ? `${place.name}, ` : ''}${place.address}`}>
+                              <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label={addressChoiceLabel(place)}>
                                 {#each place.role ? [place.role] : ['pickup', 'destination'] as role}
                                   {@const selected = selectedAddresses.get(role)}
-                                  {@const isSelected = selected?.messageId === message.id && selected?.address === place.address}
+                                  {@const isSelected = selected?.key === addressChoiceKey(place)}
                                   <button
                                     type="button"
                                     class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
                                     disabled={loading || !serverOnline || initializing || !conversationId || isSelected}
                                     onclick={(event) => {
                                       event.stopPropagation();
-                                      selectAddressPlace(message.id, place, role);
+                                      selectAddressPlace(place, role);
                                     }}
                                   >
                                     {isSelected ? selected.pending ? 'Confirming...' : `${role === 'pickup' ? 'Pickup' : 'Destination'} selected` : `Use as ${role}`}
@@ -2371,7 +2403,7 @@
                     </div>
                   {/if}
 
-                  {#if (addressPlaces.length > 0 || pendingDestination || getMessageAttachments(message.id).some(item => item.type === 'address_search')) && !isViewingExample}
+                  {#if addressCard?.showManualEntry && !isViewingExample}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm">
                       <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 font-medium text-foreground hover:bg-muted disabled:opacity-60" disabled={loading || !serverOnline || initializing} onclick={() => enterAddress(message.id, addressPlaces)}>
                         {addressPlaces.some(place => place.selectable) ? 'None of these — enter an address' : 'Enter an address'}

@@ -13,6 +13,10 @@ try {
     const page = await browser.newPage({ viewport });
     const requests = [];
     let rejectPickup = true;
+    let guidedTrip = false;
+    const west = { ...second, role: 'destination', building: 'West building' };
+    const east = { ...west, building: 'East building' };
+    const guidedPickup = { ...west, role: 'pickup' };
     let geocodeRequests = 0;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
@@ -23,6 +27,18 @@ try {
       if (url.pathname.endsWith('/chat')) {
         const body = route.request().postDataJSON();
         requests.push(body);
+        if (body.trip_locations) {
+          guidedTrip = true;
+          return route.fulfill({ json: { message: 'Confirm both location choices.', attachments: [
+            { type: 'address_search', data: { role: 'pickup', places: [guidedPickup] } },
+            { type: 'address_search', data: { role: 'destination', status: 'confirmation_required', places: [west, east] } },
+          ] } });
+        }
+        if (guidedTrip && body.message.endsWith('as my pickup.')) {
+          return route.fulfill({ json: { message: 'Now confirm the destination.', attachments: [
+            { type: 'address_search', data: { role: 'destination', status: 'confirmation_required', places: [west] } },
+          ] } });
+        }
         if (body.message.startsWith('Use ')) {
           await new Promise(resolve => setTimeout(resolve, 150));
           if (body.message.endsWith('as my pickup.') && rejectPickup) {
@@ -84,7 +100,32 @@ try {
     await page.getByRole('button', { name: 'New Chat', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
     assert.equal(await page.locator('[data-address-choice]').count(), 0);
-    console.log(`PASS ${viewport.width}: keyboard selection, correct role/address, draft preserved, retry, map coordinates, deduplication, road warning, new chat`);
+    await page.getByRole('button', { name: 'Find transportation', exact: true }).click();
+    const trip = page.getByRole('form', { name: 'Trip locations' });
+    await trip.getByRole('textbox', { name: /pickup/i }).fill(second.name);
+    await trip.getByRole('textbox', { name: /destination/i }).fill(second.name);
+    await trip.getByRole('button', { name: 'Send trip details' }).click();
+    const usePickup = page.getByRole('button', { name: 'Use as pickup', exact: true });
+    await usePickup.click();
+    const latestReply = page.getByRole('article', { name: 'OPTIMAT response' }).filter({ hasText: 'Now confirm the destination.' });
+    await latestReply.getByRole('button', { name: 'Use as destination', exact: true }).waitFor();
+    const westCards = page.locator('[data-address-choice]').filter({ hasText: 'West building' });
+    const eastCards = page.locator('[data-address-choice]').filter({ hasText: 'East building' });
+    assert.equal(await westCards.count(), 2, 'Keep one card per role for West building');
+    assert.equal(await westCards.getByRole('button', { name: 'Use as destination', exact: true }).count(), 1);
+    assert.equal(await westCards.getByRole('button', { name: 'Pickup selected', exact: true }).count(), 1);
+    assert.equal(await eastCards.getByRole('button', { name: 'Use as destination', exact: true }).count(), 1, 'Keep a different building at the same street address');
+    await latestReply.getByRole('button', { name: 'Use as destination', exact: true }).click();
+    await latestReply.getByRole('button', { name: 'Destination selected', exact: true }).waitFor();
+    assert.equal(requests.at(-1).message, `Use ${second.name}, West building, ${second.address} as my destination.`);
+    await page.getByRole('button', { name: 'Find transportation', exact: true }).click();
+    await trip.getByRole('textbox', { name: /pickup/i }).fill(second.name);
+    await trip.getByRole('textbox', { name: /destination/i }).fill(second.name);
+    await trip.getByRole('button', { name: 'Send trip details' }).click();
+    await usePickup.waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Use as destination', exact: true }).count(), 2, 'The same address can be confirmed again for a new trip');
+    assert.equal(await page.getByRole('button', { name: 'Destination selected', exact: true }).count(), 0);
+    console.log(`PASS ${viewport.width}: keyboard selection, correct role/address, draft preserved, retry, map coordinates, deduplication, road warning, new chat and repeated guided-trip destination`);
     await page.close();
   }
 } finally {
