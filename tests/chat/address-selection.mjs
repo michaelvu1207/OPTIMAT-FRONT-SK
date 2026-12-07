@@ -100,7 +100,7 @@ try {
     await page.getByRole('button', { name: 'New Chat', exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
     assert.equal(await page.locator('[data-address-choice]').count(), 0);
-    await page.getByRole('button', { name: 'Find transportation', exact: true }).click();
+    await page.getByRole('button', { name: 'Find accessible transportation', exact: true }).click();
     const trip = page.getByRole('form', { name: 'Trip locations' });
     await trip.getByRole('textbox', { name: /pickup/i }).fill(second.name);
     await trip.getByRole('textbox', { name: /destination/i }).fill(second.name);
@@ -118,7 +118,7 @@ try {
     await latestReply.getByRole('button', { name: 'Use as destination', exact: true }).click();
     await latestReply.getByRole('button', { name: 'Destination selected', exact: true }).waitFor();
     assert.equal(requests.at(-1).message, `Use ${second.name}, West building, ${second.address} as my destination.`);
-    await page.getByRole('button', { name: 'Find transportation', exact: true }).click();
+    await page.getByRole('button', { name: 'Find accessible transportation', exact: true }).click();
     await trip.getByRole('textbox', { name: /pickup/i }).fill(second.name);
     await trip.getByRole('textbox', { name: /destination/i }).fill(second.name);
     await trip.getByRole('button', { name: 'Send trip details' }).click();

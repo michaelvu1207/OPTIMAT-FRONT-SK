@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ambiguousTripTime, clarifyTripTime } from './tripChoices.js';
+import { ambiguousTripTime, clarifyTripTime, directionsHandoffMode, routePlanner } from './tripChoices.js';
 import { updateTripTime, knownTripTime, tripTimeFactsBlock } from './trip-time.js';
 import { namedMunicipalPass } from './named-provider.js';
 import { dateFromMessage, invalidDateResponse, travelDateBlock } from './travel-date.js';
@@ -33,7 +33,7 @@ const MAX_TOOL_ITERATIONS = 10;
 const SYSTEM_PROMPT = `For every yes/no question, call ask_yes_no to offer three buttons: Yes, No, Would rather not say. Ask one fact at a time, with a complete positive standalone question. Do not list these options in prose. A refusal means unknown, never false or consent, and must not be asked again. Preserve unknown eligibility for provider verification. Do not invent answers. Reuse explicit button answers, but accept a rider's explicit typed correction. Never ask a binary question instead of an open-ended request for addresses, dates, times, age ranges, or residence. Keep the existing address and age selection tools.
 Answer the direct question first, normally in two to four short sentences or up to three short bullets. Do not repeat every field or contact shown in a provider card. Keep application requirements, uncertainty and essential next steps clear.
 For an ambiguous trip time, call clarify_trip_time. A stated appointment or arrive-by time is an arrival time, not a pickup time. If only arrival is known, ask for the desired pickup time before find_providers; never invent a travel-time buffer. Reuse clarified times without asking again.
-For requests only for bus/train or bicycle directions, call open_route_planner with the appropriate mode. Do not run provider intake or web search. Explain that Google Maps will plan the route and the rider should check its date and time.
+For requests only for ordinary bus/train or bicycle directions, immediately call open_route_planner. Origin and destination are optional; never ask for them just to supply a Google Maps link. If the mode is unclear or the rider asks about both, link to Google Maps directions. Do not run provider intake or web search for ordinary directions. Continue to assist with accessible transportation and with accessibility questions about a service.
 Never infer the billing period of a membership fee from a monthly ride allowance. If the fee period is unspecified, say it needs provider confirmation.
 Coverage and eligibility do not establish driver availability. Never promise a ride or same-day booking; explain recorded advance notice and application requirements, and ask the provider to confirm availability. Do not claim all options are slower than fixed-route transit without comparable verified travel times.
 You are a helpful assistant developed by OPTIMAT, a team that provides transportation services for people with disabilities and seniors.
@@ -362,6 +362,23 @@ export const handler = createHandler(async (req) => {
   );
   if (!conversation) {
     return errorResponse('Conversation not found', 404, req.origin);
+  }
+
+  const directionsMode = pickup || body.rider_answers !== undefined || body.age_range !== undefined ||
+    body.yes_no_answer !== undefined ? undefined : directionsHandoffMode(body.message);
+  if (directionsMode) {
+    const reply = directionsMode === 'either'
+      ? 'Use [Google Maps directions](https://www.google.com/maps/dir/) to plan a public transit or bike trip.'
+      : 'Use the button below to plan your trip in Google Maps.';
+    const attachments = directionsMode === 'either'
+      ? []
+      : [{ type: 'route_planner', data: routePlanner({ mode: directionsMode }).data }];
+    await query(
+      `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content, attachments) VALUES ($1, 'user', $2, NULL), ($1, 'assistant', $3, $4)`,
+      [body.conversation_id, body.message, reply, JSON.stringify(attachments)],
+    );
+    await query(`UPDATE ${TABLES.CONVERSATIONS} SET updated_at = NOW() WHERE id = $1`, [body.conversation_id]);
+    return jsonResponse({ message: reply, attachments }, 200, req.origin);
   }
 
   const turn = await loadTurnContext(body.conversation_id);

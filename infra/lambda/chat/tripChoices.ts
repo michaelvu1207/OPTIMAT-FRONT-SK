@@ -25,6 +25,18 @@ export function routePlanner(input: unknown) {
   return { success: true, data: { mode: args.mode, url: `https://www.google.com/maps/dir/?${params}` } };
 }
 
+// Use the direct handoff only for clear requests for ordinary route directions.
+export function directionsHandoffMode(message: string): 'transit' | 'bicycling' | 'either' | undefined {
+  if (/\b(?:accessible|accessibility|wheelchairs?|paratransit|eligib\w*|disabilit\w*|seniors?|older adults?|providers?|fares?|cost|free|discounts?|low.floors?|door.to.door|bike racks?|bikes? on|also|instead of)\b/i.test(message)) return;
+  const transit = /\b(?:public transit|transit|bus(?:es)?|trains?|BART)\b/i.test(message);
+  const biking = /\b(?:bik(?:e|es|ing)|bicycl(?:e|es|ing)|cycling)\b/i.test(message);
+  if (!transit && !biking) return;
+  const explicitRequest = /^(?:(?:please|hi|hello)[, ]+|(?:can|could|would) you\s+)?(?:(?:show|give|send) me|find|provide|need|want|i need|i want|help me find|help me plan)\b[^.!?\n]{0,80}\b(?:directions?|routes?)\b/i;
+  const howToTravel = /^how (?:do|can|should) i (?:get|go|travel|take|ride|bike|cycle)\b/i;
+  if (!explicitRequest.test(message.trim()) && !howToTravel.test(message.trim())) return;
+  return transit && biking ? 'either' : transit ? 'transit' : 'bicycling';
+}
+
 // Recognize the common explicit trip-request form without interpreting dates,
 // provider hours or route-only questions as a rider's requested time.
 export function ambiguousTripTime(message: string): string | null {

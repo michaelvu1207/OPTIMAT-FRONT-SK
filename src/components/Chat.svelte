@@ -308,16 +308,12 @@
     const starterGreeting = "Hi! I help seniors and people with disabilities find transportation in Contra Costa County. Choose an option below, or type your question.";
     const starterOptions = [
       {
-        label: 'Find transportation',
+        label: 'Find accessible transportation',
         opensTripForm: true
       },
       {
         label: 'Provider information',
         message: "I'd like information about a transportation provider. Please ask for the provider's name and what I would like to know."
-      },
-      {
-        label: 'Public transit or biking',
-        message: "I'd like help with public transit or biking. Please start by asking for my starting location, destination, and whether I want public transit or biking."
       }
     ];
 

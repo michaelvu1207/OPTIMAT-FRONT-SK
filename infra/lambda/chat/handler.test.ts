@@ -535,3 +535,21 @@ test('the trip form requires both locations and returns unconfirmed address choi
     destinationVerification: { status: 'pending', query: 'Library' },
   })).error || '', /destination is pending/i);
 });
+
+test('ordinary bus and bike directions return Google Maps before asking for trip details', async t => {
+  mockDatabase(t);
+  const model = t.mock.method(BedrockRuntimeClient.prototype, 'send', async () => {
+    throw new Error('Direct handoff should not require an assistant turn');
+  });
+  for (const [message, mode] of [
+    ['Can you give me bus directions?', 'transit'],
+    ['Show me bicycle directions to Walnut Creek Library.', 'bicycling'],
+  ]) {
+    const reply = await sendLocalMessage(message);
+    assert.deepEqual(reply.attachments.map((item: any) => item.type), ['route_planner']);
+    assert.equal(new URL(reply.attachments[0].data.url).searchParams.get('travelmode'), mode);
+  }
+  const either = await sendLocalMessage('Can you give me public transit or biking directions?');
+  assert.match(either.message, /https:\/\/www\.google\.com\/maps\/dir\//);
+  assert.equal(model.mock.callCount(), 0);
+});

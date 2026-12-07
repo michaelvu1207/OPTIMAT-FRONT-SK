@@ -6,9 +6,7 @@ const baseUrl = process.argv[2] || 'http://127.0.0.1:43111/';
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
 const cases = [
   ['Provider information', /provider.*provider.s name.*what I would like to know/i,
-    'What is the provider’s name, and what would you like to know?'],
-  ['Public transit or biking', /public transit or biking.*starting location, destination.*public transit or biking/i,
-    'Where are you starting and going? Would you like public transit or biking?']
+    'What is the provider’s name, and what would you like to know?']
 ];
 try {
   for (const width of [1280, 320]) {
@@ -32,8 +30,9 @@ try {
     await page.getByRole('button', { name: 'Get started', exact: true }).click();
     const input = page.getByRole('textbox', { name: 'Your question', exact: true });
     await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
+    assert.equal(await page.getByRole('button', { name: 'Public transit or biking', exact: true }).count(), 0);
     await input.fill('Keep my draft');
-    await page.getByRole('button', { name: 'Find transportation', exact: true }).click();
+    await page.getByRole('button', { name: 'Find accessible transportation', exact: true }).click();
     const form = page.getByRole('form', { name: 'Trip locations' });
     const pickup = form.getByRole('textbox', { name: /pickup/i });
     const destination = form.getByRole('textbox', { name: /destination/i });
@@ -56,7 +55,7 @@ try {
     assert.equal(await form.count(), 0);
     for (const [label, expected, response] of cases) {
       const buttons = page.locator('[data-starter-choices] button');
-      assert.equal(await buttons.count(), 3);
+      assert.equal(await buttons.count(), 2);
       for (const button of await buttons.all()) {
         const box = await button.boundingBox();
         assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width);
@@ -87,14 +86,14 @@ try {
       await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
       assert.equal(await page.getByText(response, { exact: true }).count(), 0);
     }
-    assert.equal(sent.length, 3);
+    assert.equal(sent.length, 2);
     await input.fill('Can I ask a general question?');
     const freeTextRequest = page.waitForRequest(request => request.url().endsWith('/chat'));
     await input.press('Enter');
     await freeTextRequest;
     assert.equal(sent.at(-1).message, 'Can I ask a general question?');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    console.log(`PASS ${width}: three starter actions, follow-up rendering, keyboard, draft, request locking, new chat and free typing`);
+    console.log(`PASS ${width}: two starter actions, follow-up rendering, keyboard, draft, request locking, new chat and free typing`);
     await page.close();
   }
 } finally { await browser.close(); }
