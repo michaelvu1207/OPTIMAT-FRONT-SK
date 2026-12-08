@@ -1,9 +1,9 @@
 // The caller supplies pair_source before status/hour filtering. Never form a
 // round trip by removing other legs from a multi-trip client day.
-export const PAIRED_CTES = `pair_groups AS MATERIALIZED (
+export const PAIR_CANDIDATE_CTES = `pair_groups AS MATERIALIZED (
   SELECT import_id, client_id, service_date, count(*)::integer AS records,
     array_agg(source_row ORDER BY pickup_depart_time NULLS LAST, source_row) AS rows
-  FROM pair_source GROUP BY import_id, client_id, service_date
+  FROM pair_source WHERE client_id IS NOT NULL GROUP BY import_id, client_id, service_date
 ), pair_candidates AS MATERIALIZED (
   SELECT o.*, r.status AS return_status,
     r.pickup_depart_time AS return_departure, r.dropoff_arrive_time AS return_arrival,
@@ -20,8 +20,10 @@ export const PAIRED_CTES = `pair_groups AS MATERIALIZED (
   FROM pair_groups g
   JOIN pair_source o ON o.import_id=g.import_id AND o.source_row=g.rows[1]
   JOIN pair_source r ON r.import_id=g.import_id AND r.source_row=g.rows[2]
-  WHERE g.records=2 AND g.client_id IS NOT NULL
-), selected_pairs AS MATERIALIZED (
+  WHERE g.records=2
+)`;
+
+export const PAIRED_CTES = `${PAIR_CANDIDATE_CTES}, selected_pairs AS MATERIALIZED (
   SELECT * FROM pair_candidates WHERE quality='valid'
     AND ($6::text IS NULL OR (status=$6 AND return_status=$6))
     AND (($4=0 AND $5=24)
@@ -56,9 +58,9 @@ export const PAIRED_CTES = `pair_groups AS MATERIALIZED (
 
 // Match only nonempty normalized address + ZIP keys; no fuzzy address inference.
 export const PAIR_SOURCE_COLUMNS = `t.*,
-  CASE WHEN nullif(trim(t.origin_address),'') IS NOT NULL AND nullif(trim(t.origin_zip),'') IS NOT NULL
+  CASE WHEN t.client_id IS NOT NULL AND nullif(trim(t.origin_address),'') IS NOT NULL AND nullif(trim(t.origin_zip),'') IS NOT NULL
     THEN upper(regexp_replace(trim(t.origin_address), '[[:space:]]+', ' ', 'g')) || '|' || trim(t.origin_zip) END AS origin_key,
-  CASE WHEN nullif(trim(t.destination_address),'') IS NOT NULL AND nullif(trim(t.destination_zip),'') IS NOT NULL
+  CASE WHEN t.client_id IS NOT NULL AND nullif(trim(t.destination_address),'') IS NOT NULL AND nullif(trim(t.destination_zip),'') IS NOT NULL
     THEN upper(regexp_replace(trim(t.destination_address), '[[:space:]]+', ' ', 'g')) || '|' || trim(t.destination_zip) END AS destination_key`;
 
 export const PAIRED_PAYLOAD = `jsonb_build_object(
@@ -66,7 +68,7 @@ export const PAIRED_PAYLOAD = `jsonb_build_object(
     'source_records',(SELECT count(*) FROM pair_source),
     'single_trip_days',(SELECT count(*) FROM pair_groups WHERE records=1 AND client_id IS NOT NULL),
     'multi_trip_days',(SELECT count(*) FROM pair_groups WHERE records>2 AND client_id IS NOT NULL),
-    'missing_client_records',(SELECT coalesce(sum(records),0) FROM pair_groups WHERE client_id IS NULL),
+    'missing_client_records',(SELECT count(*) FROM pair_source WHERE client_id IS NULL),
     'missing_time_pairs',(SELECT count(*) FROM pair_candidates WHERE quality='missing_time'),
     'invalid_sequence_pairs',(SELECT count(*) FROM pair_candidates WHERE quality='invalid_sequence'),
     'unmatched_home_pairs',(SELECT count(*) FROM pair_candidates WHERE quality='unmatched_home'),

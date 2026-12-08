@@ -1,10 +1,7 @@
-import { COMPARISON_CTES, COMPARISON_PAYLOAD } from './demand-comparison.js';
+import { monthlyAggregation, COMPARISON_PAYLOAD } from './demand-comparison.js';
 
 // Reuse the endpoint aggregation and privacy policy after classifying physical
 // endpoints into roles. The public response never includes address or client keys.
-const aggregation = COMPARISON_CTES.slice(COMPARISON_CTES.indexOf('comparison_cities AS'))
-  .replaceAll('comparison_', 'home_');
-
 export const HOME_CTES = `home_evidence AS (
   SELECT import_id,client_id,origin_key,count(DISTINCT service_date) AS days
   FROM pair_candidates
@@ -16,10 +13,11 @@ export const HOME_CTES = `home_evidence AS (
   FROM home_evidence
 ), home_profiles AS (
   SELECT * FROM home_ranked WHERE days>=3 AND days::numeric/all_days>=0.8
-), home_classified AS MATERIALIZED (
-  SELECT b.*,p.origin_key,p.destination_key,h.origin_key AS home_key,
-    CASE WHEN p.origin_key=h.origin_key AND p.destination_key<>h.origin_key THEN 'outbound'
-      WHEN p.destination_key=h.origin_key AND p.origin_key<>h.origin_key THEN 'return'
+), home_selected AS MATERIALIZED (
+  SELECT b.import_id,b.source_row,b.provider_id,b.origin_in_window,b.destination_in_window,
+    b.origin_city,b.origin_lat,b.origin_lng,b.destination_city,b.destination_lat,b.destination_lng,
+    CASE WHEN b.origin_key=h.origin_key AND b.destination_key<>h.origin_key THEN 'outbound'
+      WHEN b.destination_key=h.origin_key AND b.origin_key<>h.origin_key THEN 'return'
       WHEN b.pickup_depart_time >= time '05:00' AND b.pickup_depart_time < time '12:00'
         AND nullif(trim(b.origin_address),'') IS NOT NULL
         AND nullif(trim(b.destination_address),'') IS NOT NULL
@@ -28,10 +26,9 @@ export const HOME_CTES = `home_evidence AS (
         THEN 'morning_assumed'
       WHEN h.origin_key IS NULL THEN 'no_home_evidence'
       ELSE 'unresolved_endpoints' END AS role_direction
-  FROM base b JOIN pair_source p USING(import_id,source_row)
+  FROM pair_source b
   LEFT JOIN home_profiles h ON h.import_id=b.import_id AND h.client_id=b.client_id
-), home_selected AS MATERIALIZED (
-  SELECT * FROM home_classified WHERE origin_in_window OR destination_in_window
+  WHERE ($6::text IS NULL OR b.status=$6) AND (b.origin_in_window OR b.destination_in_window)
 ), home_events AS MATERIALIZED (
   SELECT b.import_id,b.source_row,b.provider_id,c.months,
     CASE WHEN role_direction IN ('outbound','morning_assumed') THEN 'origins' ELSE 'destinations' END AS kind,
@@ -44,18 +41,17 @@ export const HOME_CTES = `home_evidence AS (
     'destinations',destination_city,destination_lat,destination_lng
   FROM home_selected b JOIN coverage c USING(provider_id)
   WHERE role_direction IN ('outbound','return','morning_assumed') AND destination_in_window
-), ${aggregation.replace('JOIN optimat.operation_spatial_cells s USING(import_id,source_row,kind)',
-  'JOIN optimat.operation_spatial_cells s ON s.import_id=e.import_id AND s.source_row=e.source_row AND s.kind=e.source_kind')}`;
+), ${monthlyAggregation('home', 'source_kind')}`;
 
 export const HOME_PAYLOAD = `(${COMPARISON_PAYLOAD.replaceAll('comparison_', 'home_')} || jsonb_build_object(
-  'quality',jsonb_build_object(
-    'records',(SELECT count(*) FROM home_selected),
-    'classified',(SELECT count(*) FROM home_selected WHERE role_direction IN ('outbound','return','morning_assumed')),
-    'outbound',(SELECT count(*) FROM home_selected WHERE role_direction IN ('outbound','morning_assumed')),
-    'profile_classified',(SELECT count(*) FROM home_selected WHERE role_direction IN ('outbound','return')),
-    'morning_assumed',(SELECT count(*) FROM home_selected WHERE role_direction='morning_assumed'),
-    'return',(SELECT count(*) FROM home_selected WHERE role_direction='return'),
-    'no_home_evidence',(SELECT count(*) FROM home_selected WHERE role_direction='no_home_evidence'),
-    'unresolved_endpoints',(SELECT count(*) FROM home_selected WHERE role_direction='unresolved_endpoints'),
+  'quality',(SELECT jsonb_build_object(
+    'records',count(*),
+    'classified',count(*) FILTER (WHERE role_direction IN ('outbound','return','morning_assumed')),
+    'outbound',count(*) FILTER (WHERE role_direction IN ('outbound','morning_assumed')),
+    'profile_classified',count(*) FILTER (WHERE role_direction IN ('outbound','return')),
+    'morning_assumed',count(*) FILTER (WHERE role_direction='morning_assumed'),
+    'return',count(*) FILTER (WHERE role_direction='return'),
+    'no_home_evidence',count(*) FILTER (WHERE role_direction='no_home_evidence'),
+    'unresolved_endpoints',count(*) FILTER (WHERE role_direction='unresolved_endpoints'),
     'profiles',(SELECT count(*) FROM home_profiles)
-  )))`;
+  ) FROM home_selected)))`;

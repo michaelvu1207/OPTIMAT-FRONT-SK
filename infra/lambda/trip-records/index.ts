@@ -421,8 +421,9 @@ function parseRoute(segments: string[]): string[] {
 
 export const handler = createHandler(async (req) => {
   const subSegments = parseRoute(req.pathSegments);
-  if (subSegments.length === 1 && subSegments[0] === 'operations') {
-    return operationsDashboard(req);
+  const route = subSegments[0];
+  if (subSegments.length === 1 && (route === 'operations' || route === 'home-activity')) {
+    return operationsDashboard(req, route);
   }
   const providerIdParam = req.searchParams.get('provider_id');
   const providerId = providerIdParam ? Number(providerIdParam) : null;

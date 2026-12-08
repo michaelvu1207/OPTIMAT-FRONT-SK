@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { getPool } from '../_shared/db.js';
 import { handler } from './index.js';
-import { OPERATIONS_SQL, parseFilters } from './operations.js';
+import { dashboardQuery, OPERATIONS_SQL, parseFilters } from './operations.js';
 
-function event(query = '', auth = true, method = 'GET'): APIGatewayProxyEventV2 {
-  return { rawPath: '/trip-records/operations', rawQueryString: query,
+function event(query = '', auth = true, method = 'GET', route = 'operations'): APIGatewayProxyEventV2 {
+  return { rawPath: `/trip-records/${route}`, rawQueryString: query,
     headers: auth ? { authorization: `Bearer ${'ab'.repeat(32)}` } : {},
     requestContext: { http: { method } } } as APIGatewayProxyEventV2;
 }
@@ -62,4 +62,42 @@ test('invalid filters and unsupported writes do not query operational rows', asy
   mock.method(await getPool(), 'query', async () => { throw new Error('Unexpected query'); });
   assert.equal((await handler(event('hour_to=99')) as any).statusCode, 400);
   assert.equal((await handler(event('', true, 'POST')) as any).statusCode, 405);
+});
+
+
+test('each dashboard route and section executes only its own analysis', async () => {
+  const cases = [
+    { route: 'operations', section: 'map', required: 'comparison_events', absent: /pair_source|home_evidence|record_samples/, args: 9 },
+    { route: 'operations', section: 'charts', required: 'selected_pairs', absent: /home_evidence|operation_spatial_cells|LIMIT \$8/, args: 7 },
+    { route: 'operations', section: 'records', required: 'LIMIT $8 OFFSET $9', absent: /home_evidence|pair_source|operation_spatial_cells|record_samples/, args: 9 },
+    { route: 'home-activity', section: '', required: 'home_evidence', absent: /selected_pairs|comparison_events|record_samples|LIMIT \$8/, args: 6 }
+  ] as const;
+  for (const item of cases) {
+    const params = new URLSearchParams({ section: item.section, provider_id: '1003', offset: '50' });
+    const { sql, values } = dashboardQuery(item.route, params);
+    const query = mock.method(await getPool(), 'query', async (text: string, args: unknown[]) => {
+      assert.equal(text, sql);
+      assert.deepEqual(args, values);
+      assert.equal(values[0], 1003);
+      assert.equal(args.length, item.args);
+      assert.ok(sql.includes(item.required));
+      assert.doesNotMatch(sql, item.absent);
+      return { rows: [{ payload: {} }] };
+    });
+    const response = await handler(event(params.toString(), false, 'GET', item.route)) as any;
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['Cache-Control'], 'no-store');
+    assert.equal(query.mock.callCount(), 1);
+    query.mock.restore();
+  }
+  assert.ok(OPERATIONS_SQL.includes('home_evidence'), 'Preserve the unsectioned response for older clients');
+  assert.ok(OPERATIONS_SQL.includes('paired_analysis'));
+});
+
+test('unknown Universal sections and invalid review requests stop before the database', async () => {
+  const query = mock.method(await getPool(), 'query', () => { throw new Error('Unexpected query'); });
+  assert.equal((await handler(event('section=unknown')) as any).statusCode, 400);
+  assert.equal((await handler(event('hour_from=24', false, 'GET', 'home-activity')) as any).statusCode, 400);
+  assert.equal((await handler(event('', false, 'POST', 'home-activity')) as any).statusCode, 405);
+  assert.equal(query.mock.callCount(), 0);
 });

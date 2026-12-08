@@ -20,7 +20,6 @@ export interface PairedAnalysis {
   events: { total: number; mapped: number; unmapped: number };
 }
 export interface OperationsResult {
-  home_activity?: DemandComparison & { quality: { records: number; classified: number; profile_classified?: number; morning_assumed?: number; outbound: number; return: number; no_home_evidence: number; unresolved_endpoints: number; profiles: number } };
   demand_comparison?: DemandComparison;
   spatial_analysis?: {
     cell_size_m: number; minimum_events: number; minimum_locations: number;
@@ -54,19 +53,35 @@ export interface DemandComparison {
   origin_geocoded: number; destination_geocoded: number;
 }
 
-export async function getOperations(filters: OperationsFilters, signal?: AbortSignal) {
-  // Explicit local development only; this branch is removed from production builds.
+export interface HomeActivityResult extends Pick<OperationsResult, 'imports' | 'statuses'> {
+  home_activity: DemandComparison & { quality: { records: number; classified: number; profile_classified?: number; morning_assumed?: number; outbound: number; return: number; no_home_evidence: number; unresolved_endpoints: number; profiles: number } };
+}
+
+type ChartsResult = Pick<OperationsResult, 'record_analysis' | 'paired_analysis'> & { import_ids: string[] };
+type RecordsResult = Pick<OperationsResult, 'trips'> & { import_ids: string[] };
+
+async function fetchDashboard<T>(route: 'operations' | 'home-activity', filters: OperationsFilters, signal?: AbortSignal, section?: 'map' | 'charts' | 'records') {
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(filters)) {
+    if (value != null && value !== '') params[key] = value;
+  }
+  if (section) params.section = section;
   if (import.meta.env.DEV && import.meta.env.VITE_OPERATIONS_PREVIEW === '1') {
     try {
-      const query = new URLSearchParams(Object.entries(filters).filter(([,v]) => v != null && v !== ''));
-      const response = await fetch(`http://127.0.0.1:43112/operations?${query}`, { signal });
+      const response = await fetch(`http://127.0.0.1:43112/${route}?${new URLSearchParams(params)}`, { signal });
       if (!response.ok) throw new Error('Local operations preview could not be loaded.');
-      return { data: await response.json() as OperationsResult, error: null };
+      return { data: await response.json() as T, error: null };
     } catch (error) { return { data: null, error: error as Error }; }
   }
   if (getApiBackend() !== 'aws') return { data: null, error: new Error('Operational data requires the AWS API backend.') };
-  return fetchEdgeFunction<OperationsResult>('trip-records/operations', {
-    params: Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '' && value != null)),
-    signal, timeoutMs: 60000,
-  });
+  return fetchEdgeFunction<T>(`trip-records/${route}`, { params, signal, timeoutMs: 60000 });
 }
+
+export const getOperations = (filters: OperationsFilters, signal: AbortSignal) =>
+  fetchDashboard<OperationsResult>('operations', filters, signal, 'map');
+export const getOperationCharts = (filters: OperationsFilters, signal: AbortSignal) =>
+  fetchDashboard<ChartsResult>('operations', filters, signal, 'charts');
+export const getOperationRecords = (filters: OperationsFilters, signal: AbortSignal) =>
+  fetchDashboard<RecordsResult>('operations', filters, signal, 'records');
+export const getHomeActivity = (filters: OperationsFilters, signal: AbortSignal) =>
+  fetchDashboard<HomeActivityResult>('home-activity', filters, signal);

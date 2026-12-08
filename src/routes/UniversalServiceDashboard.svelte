@@ -8,15 +8,20 @@
   import PairedTripAnalysis from '../components/PairedTripAnalysis.svelte';
   import RecordActivityCharts from '../components/RecordActivityCharts.svelte';
   import { providerPortalNavItems } from '$lib/providerPortalNav';
-  import { getOperations, type OperationsResult, type OperationsMode, type OperationsFilters } from '$lib/operationsApi';
+  import { getOperations, getOperationCharts, getOperationRecords, getHomeActivity, type HomeActivityResult, type OperationsResult, type OperationsMode, type OperationsFilters } from '$lib/operationsApi';
 
   export let review = false;
 
   let data: OperationsResult | null = null;
   let providerOptions: OperationsResult['imports'] = [];
   let statusOptions: string[] = [];
+  let homeData: HomeActivityResult | null = null;
   let loading = true;
+  let loadingCharts = false;
+  let loadingPage = false;
+  let chartError = '';
   let error = '';
+  let filterError = '';
   let provider = '';
   let dateFrom = '';
   let dateTo = '';
@@ -50,30 +55,61 @@
     loading = true;
     error = '';
     data = null;
-    const result = await getOperations({ ...applied, offset: String(offset) }, controller.signal);
-    if (current !== requestId) return;
-    loading = false;
-    if (result.error || !result.data) {
-      error = result.error?.message ?? 'The server returned no operational data.';
-      return;
-    }
-    data = result.data;
-    if (!applied.provider_id) providerOptions = data.imports;
-    statusOptions = data.statuses;
+    homeData = null;
+    loadingCharts = false;
+    loadingPage = false;
+    chartError = '';
     focusedCity = '';
+    const signal = controller.signal;
+    if (review) {
+      const result = await getHomeActivity(applied, signal);
+      if (current !== requestId) return;
+      homeData = result.data;
+      error = result.error?.message ?? '';
+    } else {
+      const result = await getOperations({ ...applied, offset: String(offset) }, signal);
+      if (current !== requestId) return;
+      data = result.data;
+      error = result.error?.message ?? '';
+      if (data && !data.record_analysis) void loadCharts(current, signal);
+    }
+    loading = false;
+    const result = homeData ?? data;
+    if (result) {
+      if (!applied.provider_id) providerOptions = result.imports;
+      statusOptions = result.statuses;
+    } else if (!error) error = 'The server returned no operational data.';
+  }
+
+  // Do not combine asynchronously loaded panels from two different published imports.
+  function sameImports(ids: string[]) {
+    return data && Array.isArray(ids) && data.imports.length === ids.length && data.imports.every(item => ids.includes(item.id));
+  }
+
+  async function loadCharts(current: number, signal: AbortSignal) {
+    chartError = '';
+    loadingCharts = true;
+    const result = await getOperationCharts(applied, signal);
+    if (current !== requestId) return;
+    loadingCharts = false;
+    if (result.error || !result.data || !data) {
+      chartError = result.error?.message ?? 'Charts could not be loaded.';
+    } else if (!sameImports(result.data.import_ids)) {
+      chartError = 'The published data changed. Refresh to load the updated dashboard.';
+    } else {
+      data = { ...data, record_analysis: result.data.record_analysis, paired_analysis: result.data.paired_analysis };
+    }
   }
 
   function applyFilters() {
     clearTimeout(filterTimer);
-    requestId += 1;
-    controller?.abort();
-    loading = false;
+    filterError = '';
     if (dateFrom && dateTo && dateFrom > dateTo) {
-      error = 'Start date must not follow end date.';
+      filterError = 'Start date must not follow end date.';
       return;
     }
     if (Number(hourFrom) >= Number(hourTo)) {
-      error = 'End hour must follow start hour. Use two selections for an overnight window.';
+      filterError = 'End hour must follow start hour. Use two selections for an overnight window.';
       return;
     }
     offset = 0;
@@ -86,8 +122,6 @@
     const target = event.target as HTMLInputElement | HTMLSelectElement;
     if (!target.hasAttribute('data-auto-filter')) return;
     clearTimeout(filterTimer);
-    requestId += 1;
-    controller?.abort();
     if (target.dataset.autoFilter === 'provider') {
       status = '';
       statusOptions = [];
@@ -102,12 +136,29 @@
     applyFilters();
   }
 
-  function changePage(direction: number) {
-    offset = Math.max(0, offset + direction * 50);
-    void load();
+  async function changePage(direction: number) {
+    if (!data || !controller || loadingPage) return;
+    const current = requestId;
+    const next = Math.max(0, offset + direction * 50);
+    loadingPage = true;
+    error = '';
+    const result = await getOperationRecords({ ...applied, offset: String(next) }, controller.signal);
+    if (current !== requestId) return;
+    loadingPage = false;
+    if (result.error || !result.data) {
+      error = result.error?.message ?? 'The service records could not be loaded.';
+    } else if (!sameImports(result.data.import_ids)) {
+      error = 'The published data changed. Refresh to load the updated dashboard.';
+    } else {
+      offset = next;
+      data = { ...data, trips: result.data.trips };
+    }
   }
+  $: sources = homeData?.imports ?? data?.imports;
 
   $: points = locationView === 'paired' ? data?.paired_analysis?.points ?? [] : data?.heat_points ?? [];
+  $: waitingForPairs = locationView === 'paired' && loadingCharts;
+  $: mapError = error || (locationView === 'paired' ? chartError : '');
   $: displayedWindow = `${String(applied.hour_from ?? '0').padStart(2, '0')}:00–${String(applied.hour_to ?? '24').padStart(2, '0')}:00`;
 </script>
 
@@ -123,18 +174,18 @@
           <a href="#/provider-portal/home-activity-review">Compare home and activity review</a>
         {/if}
       </div>
-      {#if locationView === 'home' && data?.home_activity && data?.spatial_analysis}
-        <HomeActivityHeatMaps analysis={data.home_activity} spatial={data.spatial_analysis} />
+      {#if review && homeData?.home_activity}
+        <HomeActivityHeatMaps analysis={homeData.home_activity} />
       {:else}
       <div class="map-panel">
         {#if data?.spatial_analysis && mapStyle === 'heat' && locationView === 'endpoints'}
-          <OperationsHeatMap analysis={data.spatial_analysis} comparison={data.demand_comparison} {points} {focusedCity} {mode} onmode={setMode} />
+          <OperationsHeatMap spatialCells={data.spatial_analysis.cells} comparison={data.demand_comparison} {points} {focusedCity} {mode} onmode={setMode} />
         {:else if !review && data && points.length}
           <OperationsDemandMap {points} {focusedCity} paired={locationView === 'paired'} />
         {:else}
           <div class="map-empty">
-            <strong>{loading ? 'Loading agency records…' : error ? 'Operational data unavailable' : review ? 'Home and activity analysis unavailable' : 'No mapped events'}</strong>
-            <p>{loading ? 'Preparing the selected records and map layers.' : error ? 'Resolve the message in the filter panel and refresh.' : review ? 'This API does not provide the review analysis. The original dashboard remains available through the link above.' : 'The map displays only events with a resolved city reference point.'}</p>
+            <strong>{loading ? 'Loading agency records…' : waitingForPairs ? 'Loading paired trips…' : mapError ? 'Operational data unavailable' : review ? 'Home and activity analysis unavailable' : 'No mapped events'}</strong>
+            <p>{loading || waitingForPairs ? 'Preparing the selected records and map layers.' : mapError ? 'Refresh to try loading the data again.' : review ? 'This API does not provide the review analysis. The original dashboard remains available through the link above.' : 'The map displays only events with a resolved city reference point.'}</p>
           </div>
         {/if}
       </div>
@@ -154,12 +205,14 @@
         {#if data?.spatial_analysis}<p class="note">Heatmap coverage: {count(data.spatial_analysis.geocoded_events)} of {count(data.spatial_analysis.total_events)} endpoint events located before privacy suppression. LINK uses estimated address-range locations; WestCAT and Tri Delta use Census street interpolation. Mobility Matters has city/ZIP data only and does not contribute to street-based heat. Each displayed cell needs at least 20 events across five occupied 100 m areas. Colors show relative recorded activity, not unmet demand or verified completed rides.</p>{/if}
         <p class="note">WestCAT events are joined into bookings; Tri Delta records are bookings; Mobility Matters records are rides and may include several trip legs. Totals count these source records, not equivalent trip legs. Rider counts include only records with client IDs: {data ? count(data.summary.client_identified_records ?? data.summary.records) : '—'} records.</p>
         <p class="note">{data ? count(data.event_summary.missing_time) : '—'} displayed events have no time. Full-day views include these events; narrower time windows exclude them.</p>
+        {#if loadingCharts}<p role="status">Loading trip charts…</p>{/if}
+        {#if chartError}<p role="alert">{chartError}</p>{/if}
         {#if data?.record_analysis}
           <RecordActivityCharts analysis={data.record_analysis} />
         {/if}
         {#if data?.paired_analysis}
           <PairedTripAnalysis analysis={data.paired_analysis} />
-        {:else if data}
+        {:else if data && !loadingCharts && !chartError}
           <p class="note">Paired journey analysis is not available from this API version.</p>
         {/if}
       </div>{/if}
@@ -203,18 +256,20 @@
         {/if}
         <p class="filter-status" role="status">{loading ? 'Updating data…' : 'Filters update automatically.'}</p>
       </form>
-      {#if error}<div class="error" role="alert">{error}</div>{/if}
-      {#if data && !data.imports.length}
+      {#if filterError || error}<div class="error" role="alert">{filterError || error}</div>{/if}
+      {#if sources && !sources.length}
         <div class="empty">No published operational data is available. Please try again later.</div>
       {/if}
-      {#if data}
+      {#if sources}
         <div class="source">
-          {#each data.imports as item}
+          {#each sources as item}
             <strong>{item.provider_name} · {item.filename}</strong><span>{item.date_from} to {item.date_to} · {count(item.row_count)} {item.record_unit ?? 'trip'} records</span>
             {#if item.pairing_note}<p class="note">{item.pairing_note}</p>{/if}
             {#if item.time_note}<p class="note">{item.time_note}</p>{/if}
           {/each}
         </div>
+      {/if}
+      {#if data}
         {#if locationView !== 'home'}<section class="areas"><h2>Area activity</h2>
           {#each points as point}
             <button type="button" class:focused={focusedCity === point.city} onclick={() => { focusedCity = focusedCity === point.city ? '' : point.city; }}><span>{point.city}</span><strong>{count(point.count)} events</strong></button>
@@ -223,10 +278,10 @@
         </section>{/if}
         {#if !review}<section class="records">
           <div class="section-heading"><h2>Service records</h2><span>{count(data.summary.records)} matching</span></div>
-          <div class="pagination">
-            <button type="button" onclick={() => changePage(-1)} disabled={loading || offset === 0}>Previous</button>
+          <div class="pagination" aria-busy={loadingPage}>
+            <button type="button" onclick={() => changePage(-1)} disabled={loading || loadingPage || offset === 0}>Previous</button>
             <span>{data.summary.records ? offset + 1 : 0}–{Math.min(offset + data.trips.length, data.summary.records)}</span>
-            <button type="button" onclick={() => changePage(1)} disabled={loading || offset + 50 >= data.summary.records}>Next</button>
+            <button type="button" onclick={() => changePage(1)} disabled={loading || loadingPage || offset + 50 >= data.summary.records}>Next</button>
           </div>
           {#each data.trips as trip (trip.id)}
             <article class="trip">

@@ -9,14 +9,14 @@ import { verifyHomeActivity } from './verify_home_activity.mjs';
 const root = path.resolve(import.meta.dirname, '../..');
 const args = process.argv.slice(2);
 const modulePath = args[0];
-if (!modulePath) throw new Error('Usage: node scripts/operations/local_preview.mjs <pglite module path> [--verify-only]');
+if (!modulePath) throw new Error('Usage: node scripts/operations/local_preview.mjs <pglite module path> [--verify-only | --fixtures-only | --home-only]');
 const { PGlite } = await import(pathToFileURL(path.resolve(modulePath)).href);
 const require = createRequire(path.join(root, 'infra/package.json'));
 const { build } = require('esbuild');
 const output = path.join(root, 'scripts/operations/output/spatial');
-await build({ stdin: { contents: "export { OPERATIONS_SQL, parseFilters } from './infra/lambda/trip-records/operations.ts';", resolveDir: root, loader: 'ts' },
+await build({ stdin: { contents: "export { dashboardQuery } from './infra/lambda/trip-records/operations.ts';", resolveDir: root, loader: 'ts' },
   bundle: true, packages: 'external', platform: 'node', format: 'esm', outfile: path.join(root, 'infra/.aws-sam/operations-preview.mjs') });
-const { OPERATIONS_SQL, parseFilters } = await import(pathToFileURL(path.join(root, 'infra/.aws-sam/operations-preview.mjs')).href);
+const { dashboardQuery } = await import(pathToFileURL(path.join(root, 'infra/.aws-sam/operations-preview.mjs')).href);
 const db = new PGlite();
 await db.exec('CREATE SCHEMA optimat; CREATE TABLE optimat.providers(provider_id integer PRIMARY KEY,provider_name text);');
 const names = { LINK: [2006,'LINK Paratransit'], WESTCAT: [1003,'WestCAT'], TDT: [1002,'Tri Delta Transit'], MM: [4021,'Mobility Matters'] };
@@ -24,8 +24,63 @@ for (const [id,name] of Object.values(names)) await db.query('INSERT INTO optima
 for (const file of ['0005_link_operations.sql','0006_agency_operations.sql','0007_operation_spatial_cells.sql']) {
   await db.exec(await fs.readFile(path.join(root,'infra/migrations',file),'utf8'));
 }
-await verifyHomeActivity(db,query);
-if (args.includes('--home-only')) { await db.close(); process.exit(0); }
+async function verifySpatialThresholds() {
+  // Test privacy thresholds with controlled records using the real dashboard SQL.
+  await db.exec('BEGIN; UPDATE optimat.operation_imports SET active=false');
+  await db.exec(`INSERT INTO optimat.operation_imports(id,source,filename,file_sha256,parser_version,provider_id,row_count,date_from,date_to,active,quality_report)
+    VALUES('threshold-test','MM','synthetic','test','test',4021,59,'2025-07-01','2025-07-01',true,'{}')`);
+  let rowNumber=2;
+  for (const [x,total,locations] of [[-10000,19,5],[-10001,20,4],[-10002,20,5]]) {
+    for(let i=0;i<total;i++) {
+      await db.query("INSERT INTO optimat.operation_trips(import_id,source_row,service_date,status) VALUES('threshold-test',$1,'2025-07-01',$2)",[rowNumber,i<9?'B':'A']);
+      await db.query("INSERT INTO optimat.operation_spatial_cells VALUES('threshold-test',$1,'origins',$2,4000,$3,'census_street_interpolation')",[rowNumber,x,'area-'+(i%locations)]);
+      rowNumber++;
+    }
+  }
+  const threshold=await query(new URLSearchParams({provider_id:'4021',mode:'origins'}));
+  if(threshold.spatial_analysis.cells.length!==1 || threshold.spatial_analysis.cells[0].count!==20) throw new Error('Privacy threshold boundary failed');
+  assert.equal(threshold.demand_comparison.cells.length,1);
+  assert.equal(threshold.demand_comparison.cells[0].comparable,false,'Missing destination must not be treated as zero');
+  assert.ok(Math.abs(threshold.demand_comparison.coverage[0].months-1/31)<1e-10);
+  assert.ok(Math.abs(threshold.demand_comparison.cells[0].origins-620)<1e-6,'Round counts before monthly normalization');
+  const subset=await query(new URLSearchParams({provider_id:'4021',mode:'origins',status:'B'}));
+  if(subset.spatial_analysis.cells.length!==0) throw new Error('Filter subsets bypassed privacy suppression');
+  assert.equal(subset.demand_comparison.cells.length,0);
+  assert.deepEqual(subset.demand_comparison.coverage,threshold.demand_comparison.coverage,'Status must not shrink the denominator');
+  // Unequal reporting periods: average each provider before combining.
+  await db.exec(`UPDATE optimat.operation_imports SET date_to='2025-12-31' WHERE id='threshold-test';
+    INSERT INTO optimat.operation_imports(id,source,filename,file_sha256,parser_version,provider_id,row_count,date_from,date_to,active,quality_report)
+    VALUES('monthly-test','TDT','synthetic','test','test',1002,1,'2025-07-01','2025-09-30',true,'{}');
+    INSERT INTO optimat.operation_trips(import_id,source_row,service_date) VALUES('monthly-test',2,'2025-07-01');`);
+  const monthly=await query(new URLSearchParams());
+  assert.ok(Math.abs(monthly.demand_comparison.origins-(59/6+1/3))<1e-9);
+  const partial=await query(new URLSearchParams({date_from:'2025-07-01',date_to:'2025-07-15'}));
+  assert.ok(partial.demand_comparison.coverage.every(c=>Math.abs(c.months-15/31)<1e-9));
+  const outside=await query(new URLSearchParams({date_from:'2030-01-01'}));
+  assert.equal(outside.demand_comparison.origins,0);
+  assert.equal(outside.demand_comparison.coverage.length,0);
+  await db.exec(`INSERT INTO optimat.operation_spatial_cells
+    SELECT import_id,source_row,'destinations',cell_x,cell_y,location_key,precision
+    FROM optimat.operation_spatial_cells WHERE import_id='threshold-test' AND cell_x=-10002;`);
+  const matched=await query(new URLSearchParams());
+  assert.equal(matched.demand_comparison.cells[0].comparable,true,'Both safe sides can be compared');
+  await db.exec(`INSERT INTO optimat.operation_spatial_cells
+    VALUES('monthly-test',2,'origins',-10002,4000,'sparse','census_street_interpolation');`);
+  const withheld=await query(new URLSearchParams());
+  assert.equal(withheld.demand_comparison.cells[0].comparable,false,'A suppressed provider must not disappear into a false zero');
+  // Raw spatial coverage follows actual trip dates even outside the import's reported window.
+  await db.exec(`INSERT INTO optimat.operation_trips(import_id,source_row,service_date)
+    VALUES ('monthly-test',3,'2027-01-01');
+    INSERT INTO optimat.operation_spatial_cells VALUES ('monthly-test',3,'origins',1,1,'area','census_street_interpolation');`);
+  const beyond = await query(new URLSearchParams({section:'map',date_from:'2027-01-01'}));
+  assert.equal(beyond.spatial_analysis.geocoded_events,1);
+  assert.equal(beyond.demand_comparison.origin_geocoded,0);
+  assert.equal(beyond.demand_comparison.origin_total,0);
+  await db.exec('ROLLBACK');
+}
+await verifyHomeActivity(db, params => query(params, 'home-activity'));
+if (!args.includes('--home-only')) await verifySpatialThresholds();
+if (args.includes('--fixtures-only') || args.includes('--home-only')) { await db.close(); process.exit(0); }
 const rows = (await fs.readFile(path.join(output,'records.ndjson'),'utf8')).trim().split('\n').map(JSON.parse);
 for (const source of Object.keys(names)) {
   const selected = rows.filter(r => r.source === source);
@@ -46,10 +101,10 @@ await db.exec('BEGIN');
 for (let start=0;start<rows.length;start+=2000) await db.query('INSERT INTO optimat.operation_trips SELECT * FROM jsonb_populate_recordset(NULL::optimat.operation_trips,$1)',[JSON.stringify(rows.slice(start,start+2000))]);
 for (let start=0;start<spatial.length;start+=2000) await db.query('INSERT INTO optimat.operation_spatial_cells SELECT * FROM jsonb_populate_recordset(NULL::optimat.operation_spatial_cells,$1)',[JSON.stringify(spatial.slice(start,start+2000))]);
 await db.exec('COMMIT');
-async function query(params) {
-  const f = parseFilters(params);
-  const result = await db.query(OPERATIONS_SQL,[f.providerId,f.from,f.to,f.hourFrom,f.hourTo,f.status,f.mode,f.limit,f.offset]);
-  return { ...result.rows[0].payload, filters:f, precision:'aggregated_1km_cells', timezone:'America/Los_Angeles' };
+async function query(params, route = 'operations') {
+  const { filters, sql, values } = dashboardQuery(route, params);
+  const result = await db.query(sql, values);
+  return { ...result.rows[0].payload, filters, precision:'aggregated_1km_cells', timezone:'America/Los_Angeles' };
 }
 const reports=[];
 const comparisonReports=[];
@@ -57,7 +112,8 @@ const homeReports=[];
 for (const id of ['', '2006','1003','1002','4021']) {
   const data = await query(new URLSearchParams({provider_id:id}));
   const comparison = data.demand_comparison;
-  const home=data.home_activity;
+  const { home_activity: home } = await query(new URLSearchParams({provider_id:id}), 'home-activity');
+  assert.deepEqual(home, data.home_activity, 'Dedicated and legacy review responses must agree');
   assert.equal(home.quality.records,home.quality.classified+home.quality.no_home_evidence+home.quality.unresolved_endpoints);
   assert.equal(home.origin_total,home.quality.classified);
   assert.equal(home.destination_total,home.quality.classified);
@@ -101,50 +157,6 @@ const sparse=await query(new URLSearchParams({provider_id:'4021',hour_from:'8',h
 if(sparse.summary.records!==0 || sparse.spatial_analysis.cells.length) throw new Error('Missing times must not enter hourly filters');
 const empty=await query(new URLSearchParams({date_from:'2030-01-01'}));
 if(empty.summary.records!==0 || empty.record_analysis.daily.length) throw new Error('Empty selection failed');
-// Test privacy thresholds with controlled records using the real dashboard SQL.
-await db.exec('BEGIN; UPDATE optimat.operation_imports SET active=false');
-await db.exec(`INSERT INTO optimat.operation_imports(id,source,filename,file_sha256,parser_version,provider_id,row_count,date_from,date_to,active,quality_report)
-  VALUES('threshold-test','MM','synthetic','test','test',4021,59,'2025-07-01','2025-07-01',true,'{}')`);
-let rowNumber=2;
-for (const [x,total,locations] of [[-10000,19,5],[-10001,20,4],[-10002,20,5]]) {
-  for(let i=0;i<total;i++) {
-    await db.query("INSERT INTO optimat.operation_trips(import_id,source_row,service_date,status) VALUES('threshold-test',$1,'2025-07-01',$2)",[rowNumber,i<9?'B':'A']);
-    await db.query("INSERT INTO optimat.operation_spatial_cells VALUES('threshold-test',$1,'origins',$2,4000,$3,'census_street_interpolation')",[rowNumber,x,'area-'+(i%locations)]);
-    rowNumber++;
-  }
-}
-const threshold=await query(new URLSearchParams({provider_id:'4021',mode:'origins'}));
-if(threshold.spatial_analysis.cells.length!==1 || threshold.spatial_analysis.cells[0].count!==20) throw new Error('Privacy threshold boundary failed');
-assert.equal(threshold.demand_comparison.cells.length,1);
-assert.equal(threshold.demand_comparison.cells[0].comparable,false,'Missing destination must not be treated as zero');
-assert.ok(Math.abs(threshold.demand_comparison.coverage[0].months-1/31)<1e-10);
-assert.ok(Math.abs(threshold.demand_comparison.cells[0].origins-620)<1e-6,'Round counts before monthly normalization');
-const subset=await query(new URLSearchParams({provider_id:'4021',mode:'origins',status:'B'}));
-if(subset.spatial_analysis.cells.length!==0) throw new Error('Filter subsets bypassed privacy suppression');
-assert.equal(subset.demand_comparison.cells.length,0);
-assert.deepEqual(subset.demand_comparison.coverage,threshold.demand_comparison.coverage,'Status must not shrink the denominator');
-// Unequal reporting periods: average each provider before combining.
-await db.exec(`UPDATE optimat.operation_imports SET date_to='2025-12-31' WHERE id='threshold-test';
-  INSERT INTO optimat.operation_imports(id,source,filename,file_sha256,parser_version,provider_id,row_count,date_from,date_to,active,quality_report)
-  VALUES('monthly-test','TDT','synthetic','test','test',1002,1,'2025-07-01','2025-09-30',true,'{}');
-  INSERT INTO optimat.operation_trips(import_id,source_row,service_date) VALUES('monthly-test',2,'2025-07-01');`);
-const monthly=await query(new URLSearchParams());
-assert.ok(Math.abs(monthly.demand_comparison.origins-(59/6+1/3))<1e-9);
-const partial=await query(new URLSearchParams({date_from:'2025-07-01',date_to:'2025-07-15'}));
-assert.ok(partial.demand_comparison.coverage.every(c=>Math.abs(c.months-15/31)<1e-9));
-const outside=await query(new URLSearchParams({date_from:'2030-01-01'}));
-assert.equal(outside.demand_comparison.origins,0);
-assert.equal(outside.demand_comparison.coverage.length,0);
-await db.exec(`INSERT INTO optimat.operation_spatial_cells
-  SELECT import_id,source_row,'destinations',cell_x,cell_y,location_key,precision
-  FROM optimat.operation_spatial_cells WHERE import_id='threshold-test' AND cell_x=-10002;`);
-const matched=await query(new URLSearchParams());
-assert.equal(matched.demand_comparison.cells[0].comparable,true,'Both safe sides can be compared');
-await db.exec(`INSERT INTO optimat.operation_spatial_cells
-  VALUES('monthly-test',2,'origins',-10002,4000,'sparse','census_street_interpolation');`);
-const withheld=await query(new URLSearchParams());
-assert.equal(withheld.demand_comparison.cells[0].comparable,false,'A suppressed provider must not disappear into a false zero');
-await db.exec('ROLLBACK');
 await fs.writeFile(path.join(output,'verification.json'),JSON.stringify(reports,null,2));
 await fs.writeFile(path.join(output,'monthly-verification.json'),JSON.stringify(comparisonReports,null,2));
 console.log(JSON.stringify(reports));
@@ -154,8 +166,8 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Access-Control-Allow-Origin',req.headers.origin||'http://127.0.0.1:43111');
   res.setHeader('Cache-Control','no-store');
   const url=new URL(req.url,'http://127.0.0.1:43112');
-  if(req.method!=='GET'||url.pathname!=='/operations'){res.writeHead(404).end();return;}
-  try { const data=await query(url.searchParams);res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data)); }
+  if(req.method!=='GET'||!['/operations','/home-activity'].includes(url.pathname)){res.writeHead(404).end();return;}
+  try { const data=await query(url.searchParams, url.pathname.slice(1));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data)); }
   catch {res.writeHead(400).end(JSON.stringify({error:'Invalid preview request'}));}
 });
 server.listen(43112,'127.0.0.1',()=>console.log('Private operations preview ready on http://127.0.0.1:43112'));

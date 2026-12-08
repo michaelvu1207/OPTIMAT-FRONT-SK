@@ -5,7 +5,7 @@
   import { DEFAULT_MAP_STYLE } from '$lib/mapStyles';
   import { heatSamples, heatReference, heatColor } from '$lib/utils/heatSurface';
   import type { OperationsResult, OperationsMode, DemandComparison } from '$lib/operationsApi';
-  export let analysis: NonNullable<OperationsResult['spatial_analysis']>;
+  export let spatialCells: NonNullable<OperationsResult['spatial_analysis']>['cells'] = [];
   export let points: ActivityPoint[] = [];
   export let focusedCity = '';
   export let comparison: DemandComparison | undefined = undefined;
@@ -22,7 +22,7 @@
     const p = comparison?.cities.find(p => p.city === city);
     return p ? difference ? p.origins-p.destinations : mode === 'origins' ? p.origins : mode === 'destinations' ? p.destinations : p.origins+p.destinations : 0;
   }
-  $: cells = comparison ? comparison.cells.filter(p => !difference || p.comparable).map(p => ({...p,count:difference ? p.origins-p.destinations : mode === 'origins' ? p.origins : mode === 'destinations' ? p.destinations : p.origins+p.destinations})) : analysis.cells;
+  $: cells = comparison ? comparison.cells.filter(p => !difference || p.comparable).map(p => ({...p,count:difference ? p.origins-p.destinations : mode === 'origins' ? p.origins : mode === 'destinations' ? p.destinations : p.origins+p.destinations})) : spatialCells;
   let showCounts = true;
   let leaflet: typeof import('leaflet') | undefined;
   let markers: LayerGroup | undefined;
@@ -36,7 +36,7 @@
   $: if (map && markers && leaflet) { comparison; mode; difference; renderCounts(levels, showCounts); }
   $: if (map && focusedCity) focusCity(focusedCity);
   // The combined field is an upper bound shared by all three endpoint modes.
-  $: samples = heatSamples(comparison ? comparison.cells.map(p => ({...p,count:p.origins+p.destinations})) : analysis.cells);
+  $: samples = heatSamples(comparison ? comparison.cells.map(p => ({...p,count:p.origins+p.destinations})) : spatialCells);
   $: reference = difference ? heatReference(heatSamples(cells.map(p => ({...p,count:Math.abs(p.count)})))) : heatReference(samples);
   $: if (map && canvas && cells && reference) schedule();
   function applySharedView(target: LeafletMap, next: NonNullable<typeof view>) {
@@ -132,7 +132,7 @@
       const pane = map.createPane('demandHeat'); pane.style.zIndex = '350'; pane.style.pointerEvents = 'none'; pane.appendChild(canvas);
       L.tileLayer(DEFAULT_MAP_STYLE.url, { attribution: DEFAULT_MAP_STYLE.attribution, maxZoom: 13 }).addTo(map);
       markers = L.layerGroup().addTo(map);
-      const bounds = role && comparison ? [...comparison.cells,...points] : [...analysis.cells,...points];
+      const bounds = role && comparison ? [...comparison.cells,...points] : [...spatialCells,...points];
       if (bounds.length) map.fitBounds(L.latLngBounds(bounds.map(p => [p.lat,p.lng])), { padding: [40,40], maxZoom: 11 });
       map.on('moveend zoomend resize', schedule);
       map.on('zoomend', () => renderCounts(levels,showCounts));

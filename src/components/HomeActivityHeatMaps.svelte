@@ -1,8 +1,7 @@
 <script lang="ts">
   import OperationsHeatMap from './OperationsHeatMap.svelte';
-  import type { OperationsResult } from '$lib/operationsApi';
-  export let analysis: NonNullable<OperationsResult['home_activity']>;
-  export let spatial: NonNullable<OperationsResult['spatial_analysis']>;
+  import type { HomeActivityResult } from '$lib/operationsApi';
+  export let analysis: HomeActivityResult['home_activity'];
   const count = (n: number) => Math.round(n).toLocaleString('en-US');
   let view: {lat: number; lng: number; zoom: number} | undefined;
   $: points = analysis.cities.map(p => ({...p,count:p.origin_total+p.destination_total}));
@@ -28,8 +27,8 @@
   {#if analysis.quality.classified === 0}
     <p role="status">No records in this selection have sufficient evidence to distinguish home from activity locations. Select All trip endpoints to view the available original trip locations. This is a classification gap, not zero demand.</p>
   {:else}<div class="maps">
-    <article><h3>Origins · Inferred home locations</h3><p>{count(analysis.origins)} record contributions/month</p><div class="map"><OperationsHeatMap analysis={spatial} comparison={analysis} {points} mode="origins" role="home" {view} onview={v => view=v} /></div></article>
-    <article><h3>Destinations · Inferred activity locations</h3><p>{count(analysis.destinations)} record contributions/month</p><div class="map"><OperationsHeatMap analysis={spatial} comparison={analysis} {points} mode="destinations" role="activity" {view} onview={v => view=v} /></div></article>
+    <article><h3>Origins · Inferred home locations</h3><p>{count(analysis.origins)} record contributions/month</p><div class="map"><OperationsHeatMap comparison={analysis} {points} mode="origins" role="home" {view} onview={v => view=v} /></div></article>
+    <article><h3>Destinations · Inferred activity locations</h3><p>{count(analysis.destinations)} record contributions/month</p><div class="map"><OperationsHeatMap comparison={analysis} {points} mode="destinations" role="activity" {view} onview={v => view=v} /></div></article>
   </div>{/if}
 </section>
 

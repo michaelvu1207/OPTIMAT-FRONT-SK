@@ -1,7 +1,7 @@
 // These summaries use individual source records, not inferred round trips.
 // The caller's filtered CTE applies the same provider/date/status/hour selection.
 export const RECORD_ANALYSIS_CTES = `record_samples AS MATERIALIZED (
-  SELECT *, extract(epoch FROM pickup_depart_time)/3600.0 AS departure_hour,
+  SELECT extract(epoch FROM pickup_depart_time)/3600.0 AS departure_hour,
     CASE WHEN pickup_depart_time IS NOT NULL AND dropoff_arrive_time >= pickup_depart_time
       THEN extract(epoch FROM (dropoff_arrive_time-pickup_depart_time))/60.0 END AS travel_minutes
   FROM filtered
