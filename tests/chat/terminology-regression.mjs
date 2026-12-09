@@ -34,7 +34,7 @@ roots.forEach((path) => visit(join(root, path)));
 assert.deepEqual(
   failures,
   [],
-  `Use "ADA paratransit eligibility" in rider-facing code. Legacy wording found at:\n${failures.join('\n')}`,
+  `Use "ADA paratransit certified" when describing formal approval. Legacy wording found at:\n${failures.join('\n')}`,
 );
 
 console.log('ADA terminology regression passed');

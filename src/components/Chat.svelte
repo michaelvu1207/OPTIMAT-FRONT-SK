@@ -5,6 +5,7 @@
     import MicIcon from '@lucide/svelte/icons/mic';
     import SquareIcon from '@lucide/svelte/icons/square';
     import { serviceZoneManager } from '../lib/serviceZoneManager.js';
+    import { riderProgramName } from '../../infra/lambda/_shared/rider-terminology';
     import ProviderCard from './ProviderCard.svelte';
     import ProviderDetails from './ProviderDetails.svelte';
     import RoutePlanner from './RoutePlanner.svelte';
@@ -891,7 +892,7 @@
         // "Senior Express Van (San Ramon)" and "the Senior Express Van in San Ramon".
         const flatten = (value) => String(value).toLowerCase().replace(/[^a-z0-9]/g, '');
         const aliasesFor = (name) => {
-            const aliases = [name];
+            const aliases = [name, riderProgramName(name)];
             const withoutParens = name.replace(/\s*\([^)]*\)/g, '').trim();
             if (withoutParens && withoutParens !== name) aliases.push(withoutParens);
             return aliases.map(flatten).filter((alias) => alias.length >= 5);

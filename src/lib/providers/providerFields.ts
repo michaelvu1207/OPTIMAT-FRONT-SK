@@ -71,13 +71,13 @@ const BOOKING_LABELS: Record<string, string> = {
 
 const FARE_LABELS: Record<string, string> = {
   free: 'Free',
-  fixed: 'Fixed fare',
-  'distance-based': 'Distance-based fare',
+  fixed: 'Fixed cost',
+  'distance-based': 'Cost based on distance',
 };
 
 const ELIGIBILITY_PROOF_LABELS: Record<string, string> = {
   'id-certified': 'ID or residency proof required',
-  'ada-approved': 'ADA paratransit eligibility required',
+  'ada-approved': 'The provider requires riders to be ADA paratransit certified',
 };
 
 const SERVICE_AREA_SOURCE_LABELS: Record<string, string> = {

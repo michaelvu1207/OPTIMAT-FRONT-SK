@@ -48,8 +48,8 @@ export function normalizeOneSeat<T extends ProviderRow>(provider: T): T {
   return {
     ...provider,
     provider_type: 'ADA Paratransit',
-    eligibility_reqs: 'ADA paratransit eligibility is required. Age 65+ alone does not establish eligibility. Confirm regional trip availability with One Seat Regional Ride.',
-    booking: { method: 'call', details: '(925) 680-2134', instructions: 'Confirm both trip legs, pickup coverage, times, and fare with One Seat Regional Ride.' },
+    eligibility_reqs: 'This service requires riders to be ADA paratransit certified. Age 65+ alone does not establish eligibility. One Seat Ride can confirm the requirements and trip availability.',
+    booking: { method: 'call', details: '(925) 680-2134', instructions: 'Confirm the pickup locations, times, and cost for each direction with One Seat Ride.' },
     fare: { type: 'variable', cost: 'Based on the agency where each trip begins; confirm each way when booking.' },
     website: 'https://oneseatride.org/',
   };

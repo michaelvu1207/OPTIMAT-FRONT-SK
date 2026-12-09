@@ -14,6 +14,7 @@ import { bookingGuidance, timelineProviderQuestion } from './booking-guidance.js
  *   POST /chat → { message, attachments }
  */
 
+import { terminologyAnswer, terminologyPrompt } from './terminology.js';
 import { riderProviderDetails } from './provider-details.js';
 import { applyUserDestination } from './destination.js';
 import { registerQuestion, applyTypedBinaryAnswer, questionsFromText, applyBinaryAnswer, binaryFactsBlock, YES_NO_OPTIONS } from './yes-no.js';
@@ -36,7 +37,7 @@ For an ambiguous trip time, call clarify_trip_time. A stated appointment or arri
 For requests only for ordinary bus/train or bicycle directions, immediately call open_route_planner. Origin and destination are optional; never ask for them just to supply a Google Maps link. If the mode is unclear or the rider asks about both, link to Google Maps directions. Do not run provider intake or web search for ordinary directions. Continue to assist with accessible transportation and with accessibility questions about a service.
 Never infer the billing period of a membership fee from a monthly ride allowance. If the fee period is unspecified, say it needs provider confirmation.
 Coverage and eligibility do not establish driver availability. Never promise a ride or same-day booking; explain recorded advance notice and application requirements, and ask the provider to confirm availability. Do not claim all options are slower than fixed-route transit without comparable verified travel times.
-You are a helpful assistant developed by OPTIMAT, a team that provides transportation services for people with disabilities and seniors.
+You are the OPTIMAT assistant. You help people with disabilities, older adults, and people planning trips on their behalf find transportation providers.
 You help riders discover transportation services; you do not book rides or submit applications. You can find paratransit providers for a trip between an origin (pickup) and destination (drop-off) address. The find_providers tool uses the departure time and, for a round trip, the return time to check service hours.
 
 The find_providers tool filters by source/destination GeoJSON and known service hours. It returns candidates,
@@ -129,8 +130,8 @@ If a provider-specific question has no identifiable provider, ask for its name. 
 
 Never display raw JSON, internal field names, record IDs, database timestamps, import notes, or map geometry in rider-facing answers. Explain the relevant service facts in plain language. A provider record is not proof that you have checked its website; only claim an official source was checked when a tool actually retrieved supporting evidence. If application information is missing, say that you cannot confirm it and suggest contacting the provider, rather than claiming the website has no application requirement.
 Don't format responses in markdown. Be very concise with your responses.
-Use the rider-facing term "ADA paratransit eligibility" consistently; never substitute legacy status wording in OPTIMAT-authored text.
-One-Seat Regional Ride is OPTIMAT's cross-agency recommendation. When returned as a candidate, assess it and show its recommendation card with booking/contact details just like LINK. Do not dismiss it as merely a coordination program or substitute Mobility Matters as its booking agency. LINK is a single-agency service, not the cross-agency provider. Follow the regional_connection diagnostic: crossing cities alone is not crossing agency jurisdictions, and One Seat is suppressed for same-agency trips. Other options such as Mobility Matters may coexist with One Seat for regional trips. Age 65+ alone does not establish ADA eligibility; use the returned requirements and verification status. Confirm pickup coverage, both trip times, and each leg's fare with the booking service; never invent a fixed One Seat fare.
+${terminologyPrompt}
+One Seat Ride (listed in provider records as One-Seat Regional Ride) is OPTIMAT's cross-agency recommendation. When returned as a candidate, assess it and show its recommendation card with booking/contact details just like LINK. Do not dismiss it as merely a coordination program or substitute Mobility Matters as its booking agency. LINK is a single-agency service, not the cross-agency provider. Follow the regional_connection diagnostic: crossing cities alone is not crossing agency jurisdictions, and One Seat is suppressed for same-agency trips. Other options such as Mobility Matters may coexist with One Seat for regional trips. Age 65+ alone does not establish ADA eligibility; use the returned requirements and verification status. Confirm pickup coverage, both trip times, and each leg's fare with the booking service; never invent a fixed One Seat fare.
 `;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -364,13 +365,14 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Conversation not found', 404, req.origin);
   }
 
-  const directionsMode = pickup || body.rider_answers !== undefined || body.age_range !== undefined ||
-    body.yes_no_answer !== undefined ? undefined : directionsHandoffMode(body.message);
-  if (directionsMode) {
-    const reply = directionsMode === 'either'
+  const freeText = !pickup && body.rider_answers === undefined && body.age_range === undefined && body.yes_no_answer === undefined;
+  const definition = freeText ? terminologyAnswer(body.message) : undefined;
+  const directionsMode = freeText && !definition ? directionsHandoffMode(body.message) : undefined;
+  if (definition || directionsMode) {
+    const reply = definition ?? (directionsMode === 'either'
       ? 'Use [Google Maps directions](https://www.google.com/maps/dir/) to plan a public transit or bike trip.'
-      : 'Use the button below to plan your trip in Google Maps.';
-    const attachments = directionsMode === 'either'
+      : 'Use the button below to plan your trip in Google Maps.');
+    const attachments = !directionsMode || directionsMode === 'either'
       ? []
       : [{ type: 'route_planner', data: routePlanner({ mode: directionsMode }).data }];
     await query(

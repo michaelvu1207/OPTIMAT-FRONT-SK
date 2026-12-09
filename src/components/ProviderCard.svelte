@@ -1,5 +1,6 @@
 <script>
   import { formatEligibilityReqs, isFixedRouteProvider, membershipBillingNotice } from '$lib/providers/providerFields';
+  import { guide, riderProgramName, riderRoutingDescription } from '../../infra/lambda/_shared/rider-terminology';
   import ProviderTimeline from './ProviderTimeline.svelte';
 
   /**
@@ -22,7 +23,8 @@
   const RIDER_FACT_LABELS = {
     age: 'your age',
     disabled: 'whether you have a disability',
-    ada_certified: 'your ADA paratransit eligibility',
+    ada_certified: 'the provider’s certification requirement',
+    ada_paratransit_eligible: 'the provider’s certification requirement',
     veteran: 'veteran status',
     residence_city: 'where you live'
   };
@@ -101,6 +103,7 @@
     return Array.isArray(hours?.hours) ? hours.hours.length > 0 : Boolean(hours);
   }
 
+  $: name = riderProgramName(provider?.provider_name || '');
   $: phone = providerPhone(provider);
   $: fare = fareText(provider);
   $: website = normalizeWebsite(provider?.website);
@@ -122,9 +125,10 @@
     <div class="flex min-w-0 items-center gap-2">
       <span class="shrink-0 text-base">{typeIcon(provider?.provider_type)}</span>
       <div class="min-w-0">
-        <div class="truncate text-sm font-semibold text-foreground">{provider?.provider_name}</div>
+        <div class="break-words text-sm font-semibold text-foreground">{name}</div>
+        {#if name === guide.oneSeat.label}<p class="text-sm">A direct trip with no transfers.</p>{/if}
         {#if provider?.routing_type}
-          <div class="text-sm uppercase tracking-wide text-foreground">{provider.routing_type}</div>
+          <div class="text-sm text-foreground">{riderRoutingDescription(provider.routing_type)}</div>
         {/if}
       </div>
     </div>
@@ -144,7 +148,7 @@
     {#if phone}
       <a
         href="tel:{phone.replace(/[^\d+]/g, '')}"
-        aria-label={`Call ${provider?.provider_name} at ${phone}`}
+        aria-label={`Call ${name} at ${phone}`}
         class="text-base font-semibold text-primary hover:underline"
         on:click|stopPropagation
       >
@@ -184,7 +188,7 @@
       <button
         type="button"
         class="rounded-md bg-muted px-2 py-1 font-medium text-foreground transition hover:bg-muted/70"
-        aria-label={`${selected ? 'Hide' : 'Show'} service area for ${provider?.provider_name}`}
+        aria-label={`${selected ? 'Hide' : 'Show'} service area for ${name}`}
         aria-pressed={selected}
         on:click|stopPropagation={() => onSelect(provider)}
       >
@@ -194,7 +198,7 @@
     {#if website}
       <a
         href={website}
-        aria-label={`Visit ${provider?.provider_name} website (opens in a new tab)`}
+        aria-label={`Visit ${name} website (opens in a new tab)`}
         target="_blank"
         rel="noopener noreferrer"
         class="text-primary hover:underline"

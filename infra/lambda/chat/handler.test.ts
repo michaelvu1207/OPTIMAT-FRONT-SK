@@ -553,3 +553,35 @@ test('ordinary bus and bike directions return Google Maps before asking for trip
   assert.match(either.message, /https:\/\/www\.google\.com\/maps\/dir\//);
   assert.equal(model.mock.callCount(), 0);
 });
+
+test('a glossary question is saved in chat without running intake or changing pending rider answers', async t => {
+  const writes: unknown[][] = [];
+  const queries: string[] = [];
+  t.mock.method(pg.Pool.prototype, 'query', (async (sql: string, values: unknown[]) => {
+    queries.push(sql);
+    if (sql.startsWith('SELECT id FROM')) return { rows: [{ id: 'local-test' }] };
+    if (sql.startsWith('INSERT INTO optimat.messages')) writes.push(values);
+    return { rows: [] };
+  }) as any);
+  const model = t.mock.method(BedrockRuntimeClient.prototype, 'send', () => { throw new Error('Unexpected model call'); });
+  const question = 'What is the difference between door-to-door and door-through-door?';
+  const result = await sendLocalMessage(question);
+  assert.match(result.message, /comes to your door.*from inside your home/);
+  assert.deepEqual(result.attachments, []);
+  assert.deepEqual(writes, [['local-test', question, result.message, '[]']]);
+  assert.equal(queries.some(sql => sql.includes('chat_trip_state')), false);
+  assert.equal(model.mock.callCount(), 0);
+});
+
+test('provider-specific service questions retain the provider lookup and the glossary instructions', async t => {
+  mockDatabase(t, [{ provider_name: 'Mobility Matters' }]);
+  let calls = 0;
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    assert.match(command.input.system[0].text, /Never infer a provider’s actual assistance/);
+    if (++calls === 1) return toolResponse('get_provider_info', { provider_name: 'Mobility Matters' });
+    return { stopReason: 'end_turn', output: { message: { content: [{ text: 'Contact Mobility Matters to confirm whether its drivers can help you from inside your home.' }] } } };
+  }) as any);
+  const result = await sendLocalMessage('Does Mobility Matters offer door-through-door service?');
+  assert.equal(calls, 2);
+  assert.ok(result.attachments.some((item: any) => item.type === 'provider_info'));
+});

@@ -25,6 +25,14 @@ try {
       if (url.pathname.endsWith('/conversations')) return route.fulfill({ json: { id: 'provider-detail-test', messages: [] } });
       if (url.pathname.endsWith('/chat')) {
         const body = route.request().postDataJSON();
+        if (body.message === 'Show a trip referral') {
+          const candidate = { ...provider, provider_name: 'One-Seat Regional Ride', routing_type: 'curb-to-curb',
+            missing_facts: ['ada_paratransit_eligible'] };
+          return route.fulfill({ json: { message: 'One Seat Ride may be an option.', attachments: [
+            { type: 'provider_search', metadata: { tool_name: 'assess_eligibility' },
+              data: { status: 'complete', data: [], verification_required: [candidate] } },
+          ] } });
+        }
         const details = body.message === 'Multiple services' ? [provider, { provider_name: 'Another service', eligibility_reqs: [{ type: 'Senior', proof: 'Confirm with provider', metadata: 'internal-rule-sentinel' }] }] : provider;
         return route.fulfill({ json: { message: 'Please confirm application requirements with the provider.', attachments: [
           { type: 'provider_info', data: details },
@@ -47,6 +55,8 @@ try {
     assert.equal(await details.getByRole('link', { name: 'Call (925) 284-6161', exact: true }).getAttribute('href'), 'tel:9252846161');
     assert.equal(await details.getByRole('link', { name: 'Provider website' }).getAttribute('href'), 'https://example.com/mobility');
     assert.equal(await details.getByRole('link', { name: 'contact@example.com', exact: true }).getAttribute('href'), 'mailto:contact@example.com');
+    await details.getByText('With door-to-door service, the driver comes to your door.', { exact: true }).waitFor();
+    await details.getByText('Cost for the ride', { exact: true }).waitFor();
     await details.getByText('2–4 business days', { exact: true }).waitFor();
     await details.getByText('Mon, Tue, Wed, Thu, Fri: 9:00 AM–5:00 PM', { exact: true }).waitFor();
     assert.equal(await details.evaluate(el => el.scrollWidth > el.clientWidth + 1), false);
@@ -64,6 +74,14 @@ try {
     await page.getByRole('heading', { name: 'Another service', exact: true }).waitFor();
     assert.equal(await page.locator('[data-provider-details]').count(), 3);
     assert.doesNotMatch(await page.locator('body').textContent(), /internal-|\[object Object\]|FeatureCollection|metadata/);
+    await input.fill('Show a trip referral');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const card = page.locator('article[data-provider-kind="verification-required"]');
+    await card.getByText('One Seat Ride', { exact: true }).waitFor();
+    await card.getByText('A direct trip with no transfers.', { exact: true }).waitFor();
+    await card.getByText('With curb-to-curb service, the driver picks you up and drops you off at the curb.', { exact: true }).waitFor();
+    assert.match(await card.textContent(), /provider’s certification requirement/);
+    assert.doesNotMatch(await card.textContent(), /ada_paratransit_eligible/);
     console.log(`PASS ${viewport.width}: readable details, phone/email/website links, application and hours, legacy and multiple records, no metadata or raw JSON`);
     await page.close();
   }

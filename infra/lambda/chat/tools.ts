@@ -122,7 +122,7 @@ export const toolDefinitions = [
   },
   {
     name: 'ask_yes_no',
-    description: 'Show Yes, No, and Would rather not say buttons for any binary question. Ask one fact per question. Use a complete standalone question. For disability use exactly "Do you have a disability?"; for veteran status use exactly "Are you a veteran?". Never ask ADA certification status. Do not use for open-ended details, age ranges, or address selection.',
+    description: 'Show Yes, No, and Would rather not say buttons for any binary question. Ask one fact per question. Use a complete standalone question. For disability use exactly "Do you have a disability?"; for veteran status use exactly "Are you a veteran?". Never ask whether someone is ADA paratransit certified. Do not use for open-ended details, age ranges, or address selection.',
     input_schema: { type: 'object' as const, properties: { question: { type: 'string' } }, required: ['question'] },
   },
   {

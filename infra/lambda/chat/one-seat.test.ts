@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
 import { regionalTripProviders, filterByDisability, isTimeWithinServiceHours, executeAssessEligibility, type TurnContext } from './tools.js';
-import { isOneSeat, normalizeOneSeat } from './one-seat.js';
+import { isOneSeat, normalizeOneSeat, oneSeatTripPolicy } from './one-seat.js';
 
 // Synthetic polygons isolate the jurisdiction rule from geocoder availability.
 const zone = (left: number, right: number) => ({ type: 'Polygon', coordinates: [[[left, 0], [right, 0], [right, 2], [left, 2], [left, 0]]] });
@@ -66,7 +65,15 @@ test('65+ and San Pablo residence do not imply ADA eligibility; One Seat remains
   assert.equal(filterByDisability(candidates, {}).length, 1);
 });
 
-test('Edge and Lambda regional policies stay identical', () => {
-  assert.equal(readFileSync(new URL('./one-seat.ts', import.meta.url), 'utf8'),
-    readFileSync(new URL('../../../supabase/functions/chat/one-seat.ts', import.meta.url), 'utf8'));
+test('regional coverage decisions stay aligned with the legacy implementation', async () => {
+  const legacy = await import(new URL('../../../supabase/functions/chat/one-seat.ts', import.meta.url).href);
+  for (const origin of providers) {
+    for (const destination of providers) {
+      const covers = (p: typeof origin, end: 'origin' | 'destination') => p === (end === 'origin' ? origin : destination);
+      assert.deepEqual(oneSeatTripPolicy(providers, covers), legacy.oneSeatTripPolicy(providers, covers));
+    }
+  }
+  const updated = normalizeOneSeat(oneSeat);
+  assert.match(JSON.stringify(updated), /requires riders to be ADA paratransit certified/);
+  assert.equal(updated.provider_name, oneSeat.provider_name);
 });

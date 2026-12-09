@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { formatBooking, formatEligibilityReqs, formatFare, membershipBillingNotice, formatRoutingType, tryParseJson } from '$lib/providers/providerFields';
+  import { formatBooking, formatEligibilityReqs, formatFare, membershipBillingNotice, tryParseJson } from '$lib/providers/providerFields';
   import { formatProcessingTime, providerTimeline } from '$lib/providers/providerTimeline';
+  import { guide, riderProgramName, riderRoutingDescription } from '../../infra/lambda/_shared/rider-terminology';
   import ProviderTimeline from './ProviderTimeline.svelte';
 
   export let info: unknown;
@@ -71,7 +72,7 @@
 </script>
 
 {#each providers as provider}
-  {@const name = text(provider.provider_name)}
+  {@const name = riderProgramName(text(provider.provider_name) || '')}
   {@const number = phone(provider)}
   {@const url = website(provider.website)}
   {@const fare = text(formatFare(provider.fare))}
@@ -84,7 +85,8 @@
   {@const showFirstRideContact = !timeline.fixedRoute && timeline.required !== false && Boolean(timeline.sourceUrl || number)}
   <section class="min-w-0 rounded-lg border border-border bg-background p-3 text-sm text-foreground" aria-label={`Service details for ${name}`} data-provider-details>
     <h3 class="text-base font-semibold break-words">{name}</h3>
-    {#if text(provider.routing_type)}<p class="mt-1">{formatRoutingType(provider.routing_type)}</p>{/if}
+    {#if name === guide.oneSeat.label}<p class="mt-1">A direct trip with no transfers.</p>{/if}
+    {#if text(provider.routing_type)}<p class="mt-1">{riderRoutingDescription(provider.routing_type)}</p>{/if}
     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
       {#if number}<a class="font-semibold text-primary underline" href={`tel:${number.replace(/[^\d+]/g, '')}`}>Call {number}</a>{/if}
       {#if url}<a class="text-primary underline" href={url} target="_blank" rel="noopener noreferrer">Provider website</a>{/if}
@@ -102,7 +104,7 @@
     {/if}
     <dl class="mt-3 space-y-3">
       <div><dt class="font-semibold">Eligibility</dt><dd class="whitespace-pre-line break-words">{eligibility || 'Contact the provider to confirm eligibility requirements.'}</dd></div>
-      {#if fare}<div><dt class="font-semibold">Fare</dt><dd>{fare}</dd>{#if membershipBillingNotice(provider.fare)}<dd data-membership-notice>{membershipBillingNotice(provider.fare)}</dd>{/if}</div>{/if}
+      {#if fare}<div><dt class="font-semibold">{guide.cost.label}</dt><dd>{fare}</dd>{#if membershipBillingNotice(provider.fare)}<dd data-membership-notice>{membershipBillingNotice(provider.fare)}</dd>{/if}</div>{/if}
       {#if booking}<div><dt class="font-semibold">How to book</dt><dd class="whitespace-pre-line break-words">{booking}</dd></div>{/if}
       <div><dt class="font-semibold">Service hours</dt><dd>{serviceHours.length ? serviceHours.join('; ') : 'Contact the provider to confirm service hours.'}</dd></div>
       {#if cities.length}<div><dt class="font-semibold">Service area</dt><dd class="break-words">{cities.join(', ')}</dd></div>{/if}
