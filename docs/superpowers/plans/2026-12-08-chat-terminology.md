@@ -3,7 +3,7 @@
 - [x] Bring all 45 concepts from the final Word guide into chat. Answer explicit definition and comparison questions without starting trip intake.
 - [x] Apply the guide to assistant prose and the inline provider cards. Preserve official program identities, recorded facts, and preliminary eligibility.
 - [x] Run backend, frontend and browser regressions and independently review the diff.
-- [ ] Verify the production release.
+- [x] Verify the production release.
 
 ## Review (Codex reviewer, 2026-12-08)
 
