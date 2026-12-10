@@ -162,13 +162,13 @@
   $: displayedWindow = `${String(applied.hour_from ?? '0').padStart(2, '0')}:00–${String(applied.hour_to ?? '24').padStart(2, '0')}:00`;
 </script>
 
-<PageShell title={review ? 'Home & Activity Review' : 'Universal Service Dashboard'} description={review ? 'Review version · Inferred location roles' : 'Agency operational records · Demand and service activity'} appMode={true} navItems={providerPortalNavItems}>
+<PageShell title={review ? 'Home & Activity Review' : 'Service Dashboard'} description={review ? 'Review version · Inferred location roles' : 'Agency operational records · Demand and service activity'} appMode={true} navItems={providerPortalNavItems}>
   <div class="operations">
     <section class="visuals" aria-label="Demand map and service summary">
       <div class="view-navigation">
         {#if review}
           <strong>Review version</strong><span>Inferred home and activity locations. Classification coverage is limited.</span>
-          <a href="#/provider-portal/universal-service-dashboard">View original Universal Dashboard</a>
+          <a href="#/provider-portal/universal-service-dashboard">View original Service Dashboard</a>
         {:else}
           <span>Original view: trip departure and arrival locations.</span>
           <a href="#/provider-portal/home-activity-review">Compare home and activity review</a>
