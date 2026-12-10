@@ -34,8 +34,8 @@ try {
     await input.fill('Keep my draft');
     await page.getByRole('button', { name: 'Find accessible transportation', exact: true }).click();
     const form = page.getByRole('form', { name: 'Trip locations' });
-    const pickup = form.getByRole('textbox', { name: /pickup/i });
-    const destination = form.getByRole('textbox', { name: /destination/i });
+    const pickup = form.getByRole('combobox', { name: /pickup/i });
+    const destination = form.getByRole('combobox', { name: /destination/i });
     const sendTrip = form.getByRole('button', { name: 'Send trip details' });
     assert.equal(await sendTrip.isDisabled(), true);
     await pickup.fill('Danville Community Center');

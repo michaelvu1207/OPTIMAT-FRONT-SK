@@ -1,4 +1,4 @@
-import { GeoPlacesClient, SearchTextCommand, type SearchTextResultItem } from '@aws-sdk/client-geo-places';
+import { GeoPlacesClient, SearchTextCommand, SuggestCommand, GetPlaceCommand, type SearchTextResultItem } from '@aws-sdk/client-geo-places';
 import { GeoRoutesClient, CalculateRoutesCommand } from '@aws-sdk/client-geo-routes';
 
 // Amazon Location Places/Routes is not offered in us-west-1. Use the nearest
@@ -40,6 +40,44 @@ export async function searchPlaces(query: string, maxResults = 5): Promise<AwsPl
     Language: 'en',
   }));
   return normalizePlaceResults(response.ResultItems || [], query);
+}
+
+export async function suggestPlaces(query: string) {
+  const response = await places.send(new SuggestCommand({
+    QueryText: query,
+    MaxResults: 5,
+    BiasPosition: [-122.07, 37.91],
+    Filter: { IncludeCountries: ['USA'] },
+    AdditionalFeatures: ['Core'],
+    IntendedUse: 'SingleUse',
+    Language: 'en',
+  }), { abortSignal: AbortSignal.timeout(3500) });
+
+  const suggestions: { placeId: string; name: string; address: string }[] = [];
+  const seen = new Set<string>();
+  for (const item of response.ResultItems || []) {
+    const place = item.Place;
+    const address = place?.Address?.Label?.trim();
+    if (!address || !place?.PlaceId || !['PointAddress', 'InterpolatedAddress', 'SecondaryAddress', 'PointOfInterest'].includes(place?.PlaceType || '')) continue;
+    const name = item.Title?.trim() || address;
+    const key = JSON.stringify([name.toLowerCase(), address.toLowerCase()]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    suggestions.push({ placeId: place.PlaceId, name, address });
+    if (suggestions.length === 5) break;
+  }
+  return suggestions;
+}
+
+export async function resolveSuggestedPlace(placeId: string) {
+  // This value can become part of a rider's submitted trip.
+  const place = await places.send(new GetPlaceCommand({
+    PlaceId: placeId,
+    IntendedUse: 'Storage',
+    Language: 'en',
+  }), { abortSignal: AbortSignal.timeout(3500) });
+  const address = place.Address?.Label?.trim();
+  return address ? { name: place.Title?.trim() || address, address } : null;
 }
 
 export async function geocodePlace(query: string): Promise<AwsPlace | null> {

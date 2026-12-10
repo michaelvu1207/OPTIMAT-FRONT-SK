@@ -1,6 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: OPTIMAT v2 Lambda and HTTP API application layer
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   EnvironmentName:
@@ -50,6 +53,11 @@ Globals:
 Resources:
   ApplicationFunctionRole:
     Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The shared application role signs Amazon Location requests server-side.
+        must:
+          - Scope address suggestion and selection grants to the Places provider in the application's Location region.
     Properties:
       RoleName: !Sub optimat-${EnvironmentName}-lambda
       AssumeRolePolicyDocument:
@@ -92,6 +100,11 @@ Resources:
                   - geo-places:SearchText
                   - geo-routes:CalculateRoutes
                 Resource: "*"
+              - Effect: Allow
+                Action:
+                  - geo-places:Suggest
+                  - geo-places:GetPlace
+                Resource: !Sub arn:${AWS::Partition}:geo-places:us-west-2::provider/default
         - PolicyName: UseAmazonTranscribe
           PolicyDocument:
             Version: "2012-10-17"
@@ -305,7 +318,14 @@ Resources:
         Api:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Path: /geocode, Method: GET }
+        AddressSuggestions:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: /address-suggestions, Method: POST }
     Metadata:
+      com.aws.cloudformation.Context:
+        why: Use the existing location handler for typing suggestions and single-address lookup.
+        must:
+          - Accept partial input in the POST body and keep it out of chat history.
       BuildMethod: esbuild
       BuildProperties: { EntryPoints: [geocode/index.ts], Format: cjs, Minify: true, Target: node24 }
 

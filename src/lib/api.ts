@@ -278,6 +278,30 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   };
 }
 
+export async function getAddressSuggestions(query: string, signal: AbortSignal) {
+  if (getApiBackend() !== 'aws') return [];
+  const { data, error } = await fetchEdgeFunction<{ suggestions: { placeId: string; name: string; address: string }[] }>('address-suggestions', {
+    method: 'POST',
+    body: { query },
+    signal,
+    timeoutMs: 5000,
+  });
+  if (error) throw error;
+  return data?.suggestions || [];
+}
+
+export async function getSuggestedAddress(placeId: string, signal: AbortSignal) {
+  if (getApiBackend() !== 'aws') throw new Error('Address suggestions are unavailable.');
+  const { data, error } = await fetchEdgeFunction<{ place: { name: string; address: string } | null }>('address-suggestions', {
+    method: 'POST',
+    body: { placeId },
+    signal,
+    timeoutMs: 5000,
+  });
+  if (error || !data?.place) throw error || new Error('Address not found.');
+  return data.place;
+}
+
 /**
  * Get all providers
  *

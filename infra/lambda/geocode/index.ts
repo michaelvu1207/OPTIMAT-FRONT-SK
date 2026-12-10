@@ -4,11 +4,12 @@
  * Address geocoding using Amazon Location Service Places.
  *
  * Routes:
+ *   POST /address-suggestions { query } or { placeId } → suggestions or selected place
  *   GET /geocode?address=... → { success, formatted_address, lat, lng, place_id }
  */
 
 import { createHandler, jsonResponse, errorResponse } from '../_shared/adapter.js';
-import { geocodePlace } from '../_shared/location.js';
+import { geocodePlace, suggestPlaces, resolveSuggestedPlace } from '../_shared/location.js';
 
 async function geocodeAddress(address: string) {
   const place = await geocodePlace(address);
@@ -25,6 +26,28 @@ async function geocodeAddress(address: string) {
 }
 
 export const handler = createHandler(async (req) => {
+  if (req.method === 'POST' && req.pathname === '/address-suggestions') {
+    const body = req.body as { query?: unknown; placeId?: unknown } | null;
+    const query = typeof body?.query === 'string' ? body.query.trim() : '';
+    const placeId = typeof body?.placeId === 'string' ? body.placeId.trim() : '';
+    const validQuery = body?.placeId === undefined && query.length >= 3 && query.length <= 200;
+    const validSelection = body?.query === undefined && placeId.length > 0 && placeId.length <= 500;
+    if (!validQuery && !validSelection) {
+      return errorResponse('Enter 3 to 200 characters or choose an address suggestion.', 400, req.origin);
+    }
+
+    try {
+      const data = validSelection ? { place: await resolveSuggestedPlace(placeId) } : { suggestions: await suggestPlaces(query) };
+      const response = jsonResponse(data, 200, req.origin);
+      if (typeof response !== 'string') {
+        return { ...response, headers: { ...response.headers, 'Cache-Control': 'no-store' } };
+      }
+      return response;
+    } catch {
+      return errorResponse('Address suggestions are temporarily unavailable.', 503, req.origin);
+    }
+  }
+
   if (req.method !== 'GET') {
     return errorResponse(`Method ${req.method} not allowed. Use GET.`, 405, req.origin);
   }

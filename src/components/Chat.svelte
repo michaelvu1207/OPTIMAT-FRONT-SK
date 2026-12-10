@@ -9,6 +9,7 @@
     import ProviderCard from './ProviderCard.svelte';
     import ProviderDetails from './ProviderDetails.svelte';
     import RoutePlanner from './RoutePlanner.svelte';
+    import TripLocationInput from './TripLocationInput.svelte';
     import TransitCard from './TransitCard.svelte';
     import FeedbackPrompt from './FeedbackPrompt.svelte';
     import { marked } from 'marked';
@@ -400,6 +401,8 @@
     let tripFormOpen = false;
     let tripPickup = '';
     let tripDestination = '';
+    let resolvingPickup = false;
+    let resolvingDestination = false;
     let answerDraft = { id: null, age: null, residence: '', binary: {} };
     let submittedAnswers = new Map();
     $: latestAssistant = [...messages].reverse().find(message => message.role === 'ai');
@@ -409,6 +412,8 @@
     $: composerNeedsForm = tripFormOpen || Boolean(activeAnswerGroup && !submittedAnswers.has(activeAnswerGroup.id));
 
     async function openTripForm() {
+      resolvingPickup = false;
+      resolvingDestination = false;
       tripFormOpen = true;
       await tick();
       document.getElementById('trip-pickup')?.focus();
@@ -417,7 +422,7 @@
     async function submitTripLocations() {
       const pickup = tripPickup.trim();
       const destination = tripDestination.trim();
-      if (!pickup || !destination) return;
+      if (!pickup || !destination || resolvingPickup || resolvingDestination) return;
       const cid = conversationId;
       if (await handleSubmit(`I need a ride from ${pickup} to ${destination}.`, { tripLocations: { pickup, destination } }) &&
           cid === conversationId) {
@@ -2197,20 +2202,16 @@
                   <form class="mt-3 grid gap-2 rounded-lg border border-border bg-background p-3" aria-label="Trip locations"
                     onsubmit={(event) => { event.preventDefault(); submitTripLocations(); }}>
                     <p id="trip-location-help" class="text-sm">Enter a place name, street address, or landmark for each location.</p>
-                    <label for="trip-pickup" class="text-sm font-semibold">Where are you starting from? (Pickup)</label>
-                    <input id="trip-pickup" bind:value={tripPickup} maxlength="500" required
-                      aria-describedby="trip-location-help trip-pickup-hint"
-                      class="min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
-                    <p id="trip-pickup-hint" class="text-sm" aria-live="polite">{tripPickup.trim() ? '' : 'Enter your pickup location.'}</p>
-                    <label for="trip-destination" class="text-sm font-semibold">Where are you going? (Destination)</label>
-                    <input id="trip-destination" bind:value={tripDestination} maxlength="500" required
-                      aria-describedby="trip-location-help trip-destination-hint"
-                      class="min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
-                    <p id="trip-destination-hint" class="text-sm" aria-live="polite">{tripDestination.trim() ? '' : 'Enter your destination.'}</p>
+                    <TripLocationInput id="trip-pickup" label="Where are you starting from? (Pickup)"
+                      bind:value={tripPickup} bind:resolving={resolvingPickup} missingMessage="Enter your pickup location." />
+                    <TripLocationInput id="trip-destination" label="Where are you going? (Destination)"
+                      bind:value={tripDestination} bind:resolving={resolvingDestination} missingMessage="Enter your destination." />
                     <div class="flex flex-wrap gap-2">
-                      <button type="submit" disabled={loading || !serverOnline || !conversationId || !tripPickup.trim() || !tripDestination.trim()}
+                      <!-- Keep the inline suggestion list from moving the buttons between pointer down and click. -->
+                      <button type="submit" onmousedown={(event) => event.preventDefault()}
+                        disabled={loading || !serverOnline || !conversationId || resolvingPickup || resolvingDestination || !tripPickup.trim() || !tripDestination.trim()}
                         class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">Send trip details</button>
-                      <button type="button" disabled={loading} onclick={() => { tripFormOpen = false; }}
+                      <button type="button" disabled={loading} onmousedown={(event) => event.preventDefault()} onclick={() => { tripFormOpen = false; }}
                         class="min-h-11 rounded border border-border px-3 disabled:opacity-50">Cancel</button>
                     </div>
                   </form>
