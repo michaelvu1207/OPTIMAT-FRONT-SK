@@ -585,3 +585,37 @@ test('provider-specific service questions retain the provider lookup and the glo
   assert.equal(calls, 2);
   assert.ok(result.attachments.some((item: any) => item.type === 'provider_info'));
 });
+
+test('multilingual chat validates locale, preserves explicit refusal and keeps selected locations unconfirmed', async t => {
+  const stored = mockStatefulConversation(t);
+  t.mock.method(GeoPlacesClient.prototype, 'send', (async () => ({ ResultItems: [] })) as any);
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    const system = command.input.system[0].text as string;
+    if (system.startsWith('Translate each string')) {
+      assert.match(system, /繁體中文/);
+      return { stopReason: 'end_turn', output: { message: { content: [{text: JSON.stringify(['請回答下方問題。'])}] } } };
+    }
+    assert.match(system, /Draft all assistant prose and tool questions in English/);
+    return { stopReason: 'end_turn', output: { message: { content: [{text:'Do you have a disability?'}] } } };
+  }) as any);
+  const post = async (fields: Record<string, unknown>) => {
+    const result = await handler({ requestContext: { http: {method: 'POST'} }, rawPath:'/chat', headers:{},
+      body: JSON.stringify({conversation_id:'local-test',message:'Would rather not say',...fields}) } as any) as {statusCode:number; body:string};
+    return {status:result.statusCode, data:JSON.parse(result.body)};
+  };
+  assert.equal((await post({language:'__proto__'})).status, 400);
+  const question = await post({language:'zh-Hant',message:'是'});
+  const group = question.data.attachments.find((a: any) => a.type === 'rider_answer_group').data;
+  const yesNo = question.data.attachments.find((a: any) => a.type === 'yes_no_choices').data;
+  assert.equal(yesNo.questions[0].localizedQuestion,'您是否有身心障礙？');
+  const answers = await post({language:'zh-Hant',message:'不願透露',rider_answers:{group_id:group.id,
+    binary:[{question_id:group.questionIds[0],answer:'declined'}]}});
+  assert.equal(answers.status,200);
+  assert.equal(stored().rider_eligibility.disabled,null);
+  assert.ok(stored().rider_eligibility.declined_facts.includes('disabled'));
+  const trip = await post({language:'zh-Hans',trip_locations:{pickup:'Walnut Creek',destination:'Concord'}});
+  assert.equal(trip.status,200);
+  assert.match(trip.data.message,/确认/);
+  assert.equal(stored().pickup_unconfirmed,true);
+  assert.equal(stored().destination_verification.status,'pending');
+});

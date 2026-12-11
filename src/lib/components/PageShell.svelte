@@ -1,5 +1,6 @@
 <script lang="ts">
   // @ts-nocheck
+  import { t } from '$lib/riderLanguage';
   import { onMount } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { Button } from '$lib/components/ui/button';
@@ -164,7 +165,7 @@
 	              : 'hover:bg-muted text-muted-foreground hover:text-foreground'}`}
 	          on:click={() => navigate('/chat')}
 	        >
-	          Find Your Trip
+	          {fitMobileViewport ? $t('Find Your Trip') : 'Find Your Trip'}
 	        </button>
 	      {/if}
 
@@ -179,7 +180,7 @@
           {#if item.icon}
             <span class="text-[10px]">{item.icon}</span>
           {/if}
-          {item.label}
+          {fitMobileViewport ? $t(item.label) : item.label}
         </button>
       {/each}
 
@@ -252,6 +253,7 @@
 
 <style>
   .fit-mobile-viewport {
+    container: rider-page / size;
     position: fixed;
     top: var(--mobile-viewport-top, 0px);
     left: 0;
@@ -297,6 +299,23 @@
   @media (max-width: 430px) {
     .brand-label {
       display: none;
+    }
+  }
+
+  /* The visual viewport shrinks when the keyboard opens. Let long translated
+     labels wrap within their buttons so each tab does not take an entire row. */
+  @container rider-page (max-width: 430px) and (max-height: 440px) {
+    .app-nav {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+    }
+
+    .app-nav :global(button) {
+      justify-content: center;
+      padding-inline: 0.25rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
   }
 </style>

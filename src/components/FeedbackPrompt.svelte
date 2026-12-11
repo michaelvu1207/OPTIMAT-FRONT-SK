@@ -1,4 +1,5 @@
 <script>
+  import { t } from '$lib/riderLanguage';
   /**
    * Feedback bubble shown under the assistant's provider recommendations.
    *
@@ -119,13 +120,11 @@
   <div class="max-w-[94%] rounded-2xl rounded-tl-sm border border-blue-200 bg-blue-50 px-3 py-2 dark:border-blue-500/30 dark:bg-blue-500/10">
     {#if submitted}
       <p class="text-sm text-blue-900 dark:text-blue-100">
-        Thanks{name.trim() ? `, ${name.trim()}` : ''} — your feedback was saved along with this
-        conversation. It goes straight to the OPTIMAT team.
+        {$t("Thanks")}{name.trim() ? `, ${name.trim()}` : ''} {$t("— your feedback was saved along with this conversation. It goes straight to the OPTIMAT team.")}
       </p>
     {:else}
       <p class="text-sm text-blue-900 dark:text-blue-100">
-        Hey, do you have any feedback? Tell us whether these options look right for your trip — it
-        helps us fix what OPTIMAT gets wrong.
+        {$t("Hey, do you have any feedback? Tell us whether these options look right for your trip — it helps us fix what OPTIMAT gets wrong.")}
       </p>
 
       {#if !expanded}
@@ -135,22 +134,22 @@
             class="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-blue-700"
             on:click={open}
           >
-            Give feedback
+            {$t("Give feedback")}
           </button>
           <button
             type="button"
             class="rounded-lg px-2 py-1.5 text-sm text-blue-700/80 transition hover:text-blue-900 dark:text-blue-200/80 dark:hover:text-blue-100"
             on:click={dismiss}
           >
-            Not now
+            {$t("Not now")}
           </button>
         </div>
       {:else}
         <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-        <div class="mt-2 space-y-2" on:keydown={onKeydown} role="form" aria-label="Send feedback">
+        <div class="mt-2 space-y-2" on:keydown={onKeydown} role="form" aria-label={$t("Send feedback")}>
           <div>
             <label class="mb-1 block text-sm font-medium text-blue-900 dark:text-blue-100" for="feedback-name">
-              Your name
+              {$t("Your name")}
             </label>
             <input
               id="feedback-name"
@@ -164,20 +163,20 @@
 
           <div>
             <label class="mb-1 block text-sm font-medium text-blue-900 dark:text-blue-100" for="feedback-comment">
-              Your feedback
+              {$t("Your feedback")}
             </label>
             <textarea
               id="feedback-comment"
               bind:this={commentElement}
               bind:value={comment}
               rows="3"
-              placeholder="What was wrong, missing, or confusing?"
+              placeholder={$t("What was wrong, missing, or confusing?")}
               class="w-full resize-y rounded-lg border border-blue-200 bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-foreground focus:border-blue-400 focus:outline-none dark:border-blue-500/30"
             ></textarea>
           </div>
 
           {#if error}
-            <p class="text-sm text-destructive" role="alert">{error}</p>
+            <p class="text-sm text-destructive" role="alert">{$t(error)}</p>
           {/if}
 
           <div class="flex items-center gap-2">
@@ -187,19 +186,19 @@
               disabled={submitting || !comment.trim()}
               on:click={submit}
             >
-              {submitting ? 'Sending…' : 'Submit feedback'}
+              {submitting ? $t('Sending…') : $t("Submit feedback")}
             </button>
             <button
               type="button"
               class="rounded-lg px-2 py-1.5 text-sm text-blue-700/80 transition hover:text-blue-900 dark:text-blue-200/80 dark:hover:text-blue-100"
               on:click={dismiss}
             >
-              Cancel
+              {$t("Cancel")}
             </button>
           </div>
 
           <p class="text-sm text-blue-900 dark:text-blue-100">
-            This conversation is saved with your comment so the team can see what you saw.
+            {$t("This conversation is saved with your comment so the team can see what you saw.")}
           </p>
         </div>
       {/if}

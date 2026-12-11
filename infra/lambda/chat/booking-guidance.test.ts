@@ -7,9 +7,9 @@ const provider = { provider_name: 'Mobility Matters', schedule_type: { advance_n
 test('a new rider and an enrolled rider receive the same reservation warning', () => {
   for (const message of [question, 'I am already enrolled with Mobility Matters. Can I book tomorrow, or does advance booking still apply?']) {
     const response = bookingGuidance(message, provider)!;
-    assert.match(response, /Do not expect a ride tomorrow, even if you are already enrolled/);
+    assert.match(response, /Do not expect a ride tomorrow/);
     assert.match(response, /Confirm first-ride application or enrollment requirements/);
-    assert.match(response, /processing time is not recorded/);
+    assert.doesNotMatch(response, /processing time|Submit a form/);
     assert.doesNotMatch(response, /application is required|without prior enrollment|30 days|you qualify/);
     assert.equal(response.split('(925) 284-6161').length - 1, 1);
     assert.equal(response.split('\n').length, 3);

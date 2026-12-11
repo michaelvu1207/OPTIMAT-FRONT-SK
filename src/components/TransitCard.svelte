@@ -1,4 +1,5 @@
 <script>
+  import { t } from '$lib/riderLanguage';
   /**
    * The fixed-route itinerary as an inline option, rendered alongside the provider cards so the
    * rider sees every way to make the trip in one place. Nothing to phone here, so the card leads
@@ -63,13 +64,13 @@
     <div class="flex min-w-0 items-center gap-2">
       <span class="shrink-0 text-base">🚇</span>
       <div class="min-w-0">
-        <div class="truncate text-sm font-semibold text-foreground">Public Transit</div>
+        <div class="truncate text-sm font-semibold text-foreground">{$t("Public Transit")}</div>
         <div class="text-sm uppercase tracking-wide text-blue-700">
-          {hasRouteDetail ? 'Fixed-route itinerary' : 'Plan fixed-route trip'}
+          {hasRouteDetail ? $t("Fixed-route itinerary") : $t("Plan fixed-route trip")}
         </div>
       </div>
     </div>
-    <span class="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-sm font-medium text-blue-700">No booking needed</span>
+    <span class="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-sm font-medium text-blue-700">{$t("No booking needed")}</span>
   </div>
 
   <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
@@ -106,7 +107,7 @@
         </li>
       {/each}
       {#if steps.length > 5}
-        <li class="pl-6 text-foreground">+{steps.length - 5} more steps</li>
+        <li class="pl-6 text-foreground">+{steps.length - 5} {$t("more steps")}</li>
       {/if}
     </ol>
   {/if}
@@ -125,7 +126,7 @@
             public_transit: transit
           })}
         >
-          {selected ? 'Hide route' : 'Show route'}
+          {selected ? $t("Hide route") : $t("Show route")}
         </button>
       {/if}
       {#if mapsUrl}
@@ -135,7 +136,7 @@
           rel="noopener noreferrer"
           class="inline-flex min-h-11 items-center rounded-md border border-blue-200 px-3 py-2 font-medium text-blue-700 transition hover:bg-blue-50"
         >
-          Open in Google Maps
+          {$t("Open in Google Maps")}
         </a>
       {/if}
     </div>

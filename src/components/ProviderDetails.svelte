@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t, riderLanguage } from '$lib/riderLanguage';
+  import { providerText } from '$lib/providers/riderCopy';
   import { formatBooking, formatEligibilityReqs, formatFare, membershipBillingNotice, tryParseJson } from '$lib/providers/providerFields';
   import { formatProcessingTime, providerTimeline } from '$lib/providers/providerTimeline';
   import { guide, riderProgramName, riderRoutingDescription } from '../../infra/lambda/_shared/rider-terminology';
@@ -56,6 +58,7 @@
     const booking = record(provider.booking); const app = record(booking.application); const schedule = record(provider.schedule_type);
     const verified = text(app.verified_at);
     return {
+      rider_copy: provider.rider_copy,
       provider_name: text(provider.provider_name), provider_type: text(provider.provider_type),
       eligibility_reqs: text(formatEligibilityReqs(provider.eligibility_reqs || provider.eligibility_requirement)),
       schedule_type: { advance_notice: text(schedule.advance_notice), regional_advance_notice: text(schedule.regional_advance_notice) },
@@ -85,29 +88,29 @@
   {@const showFirstRideContact = !timeline.fixedRoute && timeline.required !== false && Boolean(timeline.sourceUrl || number)}
   <section class="min-w-0 rounded-lg border border-border bg-background p-3 text-sm text-foreground" aria-label={`Service details for ${name}`} data-provider-details>
     <h3 class="text-base font-semibold break-words">{name}</h3>
-    {#if name === guide.oneSeat.label}<p class="mt-1">A direct trip with no transfers.</p>{/if}
-    {#if text(provider.routing_type)}<p class="mt-1">{riderRoutingDescription(provider.routing_type)}</p>{/if}
+    {#if name === guide.oneSeat.label}<p class="mt-1">{$t("A direct trip with no transfers.")}</p>{/if}
+    {#if text(provider.routing_type)}<p class="mt-1">{$t(riderRoutingDescription(provider.routing_type))}</p>{/if}
     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-      {#if number}<a class="font-semibold text-primary underline" href={`tel:${number.replace(/[^\d+]/g, '')}`}>Call {number}</a>{/if}
-      {#if url}<a class="text-primary underline" href={url} target="_blank" rel="noopener noreferrer">Provider website</a>{/if}
+      {#if number}<a class="font-semibold text-primary underline" href={`tel:${number.replace(/[^\d+]/g, '')}`}>{$t("Call")} {number}</a>{/if}
+      {#if url}<a class="text-primary underline" href={url} target="_blank" rel="noopener noreferrer">{$t("Provider website")}</a>{/if}
     </div>
     {#if showFirstRideContact}
       <section class="mt-3 rounded-lg border border-primary/30 bg-primary/5 p-3" aria-label={`Before your first ride with ${name}`} data-first-ride-contact>
-        <h4 class="font-semibold">Before your first ride</h4>
-        <p class="mt-1">Confirm application or enrollment steps with the provider.</p>
+        <h4 class="font-semibold">{$t("Before your first ride")}</h4>
+        <p class="mt-1">{$t("Confirm application or enrollment steps with the provider.")}</p>
         {#if timeline.sourceUrl}
-          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={timeline.sourceUrl} target="_blank" rel="noopener noreferrer"><span>View application information<span class="sr-only"> (opens in a new tab)</span></span></a>
+          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={timeline.sourceUrl} target="_blank" rel="noopener noreferrer"><span>{$t("View application information")}<span class="sr-only"> {$t("(opens in a new tab)")}</span></span></a>
         {:else if number}
-          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={`tel:${number.replace(/[^\d+]/g, '')}`}>Call {number} about getting started</a>
+          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={`tel:${number.replace(/[^\d+]/g, '')}`}>{$t("Call")} {number} {$t("about getting started")}</a>
         {/if}
       </section>
     {/if}
     <dl class="mt-3 space-y-3">
-      <div><dt class="font-semibold">Eligibility</dt><dd class="whitespace-pre-line break-words">{eligibility || 'Contact the provider to confirm eligibility requirements.'}</dd></div>
-      {#if fare}<div><dt class="font-semibold">{guide.cost.label}</dt><dd>{fare}</dd>{#if membershipBillingNotice(provider.fare)}<dd data-membership-notice>{membershipBillingNotice(provider.fare)}</dd>{/if}</div>{/if}
-      {#if booking}<div><dt class="font-semibold">How to book</dt><dd class="whitespace-pre-line break-words">{booking}</dd></div>{/if}
-      <div><dt class="font-semibold">Service hours</dt><dd>{serviceHours.length ? serviceHours.join('; ') : 'Contact the provider to confirm service hours.'}</dd></div>
-      {#if cities.length}<div><dt class="font-semibold">Service area</dt><dd class="break-words">{cities.join(', ')}</dd></div>{/if}
+      <div><dt class="font-semibold">{$t("Eligibility")}</dt><dd class="whitespace-pre-line break-words">{(eligibility && providerText($riderLanguage, provider, eligibility)) || $t("Contact the provider to confirm eligibility requirements.")}</dd></div>
+      {#if fare}<div><dt class="font-semibold">{$t(guide.cost.label)}</dt><dd>{providerText($riderLanguage, provider, fare)}</dd>{#if membershipBillingNotice(provider.fare)}<dd data-membership-notice>{ $t(membershipBillingNotice(provider.fare) || '')}</dd>{/if}</div>{/if}
+      {#if booking}<div><dt class="font-semibold">{$t("How to book")}</dt><dd class="whitespace-pre-line break-words">{providerText($riderLanguage, provider, booking)}</dd></div>{/if}
+      <div><dt class="font-semibold">{$t("Service hours")}</dt><dd>{serviceHours.length ? serviceHours.join('; ') : $t("Contact the provider to confirm service hours.")}</dd></div>
+      {#if cities.length}<div><dt class="font-semibold">{$t("Service area")}</dt><dd class="break-words">{cities.join(', ')}</dd></div>{/if}
     </dl>
     <ProviderTimeline provider={timelineProvider} showApplicationLink={!showFirstRideContact} />
     {#if Array.isArray(provider.contacts)}
@@ -119,5 +122,5 @@
     {/if}
   </section>
 {:else}
-  <p class="text-sm text-foreground">Service details are unavailable. Please contact the provider for more information.</p>
+  <p class="text-sm text-foreground">{$t("Service details are unavailable. Please contact the provider for more information.")}</p>
 {/each}

@@ -20,7 +20,7 @@
 <!-- Keep the conversation and in-flight requests alive across site navigation. -->
 {#if chatVisited}
   <div hidden={!showingChat}>
-    <ChatView />
+    <ChatView active={showingChat} />
   </div>
 {/if}
 

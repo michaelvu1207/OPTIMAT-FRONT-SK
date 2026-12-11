@@ -1,3 +1,6 @@
+import { isRiderLanguage, riderText } from '../_shared/rider-language.js';
+import { checkProviderClaims } from './provider-claims.js';
+import { localizeReply, translateLines } from './language.js';
 import { randomUUID } from 'node:crypto';
 import { ambiguousTripTime, clarifyTripTime, directionsHandoffMode, routePlanner } from './tripChoices.js';
 import { updateTripTime, knownTripTime, tripTimeFactsBlock } from './trip-time.js';
@@ -35,6 +38,7 @@ const SYSTEM_PROMPT = `For every yes/no question, call ask_yes_no to offer three
 Answer the direct question first, normally in two to four short sentences or up to three short bullets. Do not repeat every field or contact shown in a provider card. Keep application requirements, uncertainty and essential next steps clear.
 For an ambiguous trip time, call clarify_trip_time. A stated appointment or arrive-by time is an arrival time, not a pickup time. If only arrival is known, ask for the desired pickup time before find_providers; never invent a travel-time buffer. Reuse clarified times without asking again.
 For requests only for ordinary bus/train or bicycle directions, immediately call open_route_planner. Origin and destination are optional; never ask for them just to supply a Google Maps link. If the mode is unclear or the rider asks about both, link to Google Maps directions. Do not run provider intake or web search for ordinary directions. Continue to assist with accessible transportation and with accessibility questions about a service.
+For a price question, use this standalone line in the English draft: provider name — Cost for the ride: followed by the complete recorded fare.cost verbatim. Keep amounts, currency, who pays, one-way/round-trip basis, fee periods, inclusions and exceptions together. Never assume an unrecorded billing unit or repeat an abbreviated price elsewhere.
 Never infer the billing period of a membership fee from a monthly ride allowance. If the fee period is unspecified, say it needs provider confirmation.
 Coverage and eligibility do not establish driver availability. Never promise a ride or same-day booking; explain recorded advance notice and application requirements, and ask the provider to confirm availability. Do not claim all options are slower than fixed-route transit without comparable verified travel times.
 You are the OPTIMAT assistant. You help people with disabilities, older adults, and people planning trips on their behalf find transportation providers.
@@ -77,7 +81,7 @@ When reviewing returned providers:
 - Preserve AND/OR logic from provider text. For example, "senior or disabled AND Concord resident" means both a category match and Concord residency are needed.
 
 Explain initial application requirements separately from ride booking notice. Use each provider's schedule_type.advance_notice for its booking window; never give a universal 1-3-day rule. An eligibility match is not confirmation that an application has been approved or a ride is available immediately.
-If booking.application is present, use its required flag, processing_time, instructions, source_url, and verified_at as recorded provider information. If its required flag is missing or null, say the formal application requirement needs provider confirmation, even when instructions describe an inquiry form or enrollment contact. Do not turn coordinator follow-up into confirmed approval requirements. Enrollment alone does not waive a recorded advance-booking requirement: never imply tomorrow is available merely because the rider is already enrolled. Otherwise use only explicit application instructions in eligibility_reqs. Missing application information does not mean no application is required. When application processing time is absent, say "Contact the provider to confirm processing time." Never reuse booking notice as application processing time, invent a 30-day wait, infer a waitlist, or promise to accelerate an application. Existing application approval can be volunteered, but never ask the rider about ADA approval or certification status.
+Only discuss how or when to apply, register or complete intake when this provider explicitly requires it. Use booking.application.required=true, or an explicit mandatory application in older eligibility records with no application field. A provider making the final eligibility decision is not evidence of an application. When the requirement is missing, null or false, omit application steps, forms, processing times and enrollment advice. If the rider specifically asks, answer with the recorded requirement or say that it is unknown. Keep any required application distinct from reserving a trip. Booking notice never establishes processing time, a waitlist or availability; a rider's existing enrollment never waives booking notice. Never ask about ADA approval or certification.
 Application processing_time can be legacy text or structured data: kind=estimate means about value units, up_to means at most value units, at_least means at least value units, range uses minimum and maximum, and same_day means same-day processing. Preserve calendar_days versus business_days, weeks, and months. These are recorded processing estimates, not guarantees of approval or immediate ride availability.
 You can also provide public transit routing information for the same trip.
 You can find addresses from a user query using the function search_addresses_from_user_query if the user doesn't know the exact address. If the user doesn't provide an exact address, immediately use that function to find addresses.
@@ -117,7 +121,7 @@ When you get the trip information, summarize the trip including:
 2. Public transit routing options (if available).
 3. Pickup and destination addresses.
 4. If a provider was filtered out due to service hours, mention that some providers may not operate at the requested times.
-5. Show the provider-specific booking notice and separate initial application processing requirements. If either is unknown, direct the rider to confirm it with the provider.
+5. Show the provider-specific booking notice. Include an application process only when explicitly required by that provider.
 6. Preserve the rider's requested dates and times exactly in searches and summaries. Do not automatically add a 30-minute buffer or change pickup, appointment, or return times. If the rider asks for arrival planning, explain any suggested allowance separately as a suggestion, using verified information, and ask before changing the requested time.
 7. For each recommended provider, include the eligibility reason and any proof/application step shown in the provider data.
 Format it concisely.
@@ -128,7 +132,7 @@ If the rider already provided the information, do not ask again.
 
 If a provider-specific question has no identifiable provider, ask for its name. If it is already named or unambiguous from the conversation, use it directly without asking again.
 
-Never display raw JSON, internal field names, record IDs, database timestamps, import notes, or map geometry in rider-facing answers. Explain the relevant service facts in plain language. A provider record is not proof that you have checked its website; only claim an official source was checked when a tool actually retrieved supporting evidence. If application information is missing, say that you cannot confirm it and suggest contacting the provider, rather than claiming the website has no application requirement.
+Never display raw JSON, internal field names, record IDs, database timestamps, import notes, or map geometry in rider-facing answers. Explain the relevant service facts in plain language. A provider record is not proof that you have checked its website; only claim an official source was checked when a tool actually retrieved supporting evidence. When asked about an unrecorded application requirement, acknowledge that it is unknown.
 Don't format responses in markdown. Be very concise with your responses.
 ${terminologyPrompt}
 One Seat Ride (listed in provider records as One-Seat Regional Ride) is OPTIMAT's cross-agency recommendation. When returned as a candidate, assess it and show its recommendation card with booking/contact details just like LINK. Do not dismiss it as merely a coordination program or substitute Mobility Matters as its booking agency. LINK is a single-agency service, not the cross-agency provider. Follow the regional_connection diagnostic: crossing cities alone is not crossing agency jurisdictions, and One Seat is suppressed for same-agency trips. Other options such as Mobility Matters may coexist with One Seat for regional trips. Age 65+ alone does not establish ADA eligibility; use the returned requirements and verification status. Confirm pickup coverage, both trip times, and each leg's fare with the booking service; never invent a fixed One Seat fare.
@@ -337,13 +341,16 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Method not allowed', 405, req.origin);
   }
 
-  const body = req.body as { conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown; rider_answers?: unknown; trip_locations?: unknown } | null;
+  const body = req.body as { language?: unknown; conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown; rider_answers?: unknown; trip_locations?: unknown } | null;
   if (!body?.conversation_id || !body?.message) {
     return errorResponse('Missing required fields: conversation_id and message', 400, req.origin);
   }
   if (typeof body.message !== 'string' || Buffer.byteLength(body.message, 'utf8') > 16_000) {
     return errorResponse('Please shorten your message to the trip details and rider information.', 400, req.origin);
   }
+  const language = body.language === undefined ? 'en' : body.language;
+  if (!isRiderLanguage(language)) return errorResponse('Unsupported rider language.', 400, req.origin);
+  const originalMessage = body.message;
   if (body.age_range !== undefined && !getAgeRange(body.age_range)) {
     return errorResponse('Please select a valid age range.', 400, req.origin);
   }
@@ -366,18 +373,40 @@ export const handler = createHandler(async (req) => {
   }
 
   const freeText = !pickup && body.rider_answers === undefined && body.age_range === undefined && body.yes_no_answer === undefined;
+  // UI-generated address confirmations must reach the existing guard byte-for-byte.
+  const addressConfirmation = /^Use [\s\S]+ as my (?:pickup|destination)[.!]?$/i.test(originalMessage);
+  if (language !== 'en' && freeText && !addressConfirmation) {
+    const choice = ['Yes', 'No', 'Would rather not say'].find(option =>
+      riderText(language, option).toLocaleLowerCase(language) === originalMessage.trim().toLocaleLowerCase(language));
+    if (choice) body.message = choice;
+    else {
+      try {
+        [body.message] = await translateLines(bedrockClient, BEDROCK_MODEL_ID, 'en', [originalMessage]);
+      } catch {
+        return errorResponse(riderText(language, 'Translation unavailable. Please try again.'), 503, req.origin);
+      }
+    }
+  }
+  if (language !== 'en' && freeText && !addressConfirmation) {
+    // The English date/age/time parsers use ASCII digits; retain the original rider text for history.
+    body.message = body.message.replace(/[۰-۹٠-٩０-９]/g, digit => {
+      const code = digit.charCodeAt(0);
+      return String(code - (code >= 0xff10 ? 0xff10 : code >= 0x6f0 ? 0x6f0 : 0x660));
+    });
+  }
   const definition = freeText ? terminologyAnswer(body.message) : undefined;
   const directionsMode = freeText && !definition ? directionsHandoffMode(body.message) : undefined;
   if (definition || directionsMode) {
-    const reply = definition ?? (directionsMode === 'either'
+    const english = definition ?? (directionsMode === 'either'
       ? 'Use [Google Maps directions](https://www.google.com/maps/dir/) to plan a public transit or bike trip.'
       : 'Use the button below to plan your trip in Google Maps.');
+    const reply = await localizeReply(bedrockClient, BEDROCK_MODEL_ID, language, english, []);
     const attachments = !directionsMode || directionsMode === 'either'
       ? []
       : [{ type: 'route_planner', data: routePlanner({ mode: directionsMode }).data }];
     await query(
       `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content, attachments) VALUES ($1, 'user', $2, NULL), ($1, 'assistant', $3, $4)`,
-      [body.conversation_id, body.message, reply, JSON.stringify(attachments)],
+      [body.conversation_id, originalMessage, reply, JSON.stringify(attachments)],
     );
     await query(`UPDATE ${TABLES.CONVERSATIONS} SET updated_at = NOW() WHERE id = $1`, [body.conversation_id]);
     return jsonResponse({ message: reply, attachments }, 200, req.origin);
@@ -395,6 +424,7 @@ export const handler = createHandler(async (req) => {
   if (pickup && destination) {
     const message = `I need a ride from ${pickup} to ${destination}.`;
     turn.locationMessages = [message];
+    turn.translatedDestination = undefined;
     turn.pickupUnconfirmed = true;
     turn.confirmedPickup = undefined;
     turn.travelDate = undefined;
@@ -406,7 +436,7 @@ export const handler = createHandler(async (req) => {
       const result = await executeTool('search_addresses_from_user_query', { role, user_query }, googleMapsApiKey, turn);
       attachments.push({ type: 'address_search', data: result.success ? result.data : { role, places: [], status: 'verification_required' } });
     }
-    const reply = 'Confirm your pickup location and destination below. If a match is missing, enter the full street address.';
+    const reply = riderText(language, 'Confirm your pickup location and destination below. If a match is missing, enter the full street address.');
     await saveTurnContext(body.conversation_id, turn, true);
     await query(
       `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content, attachments) VALUES ($1, 'user', $2, NULL), ($1, 'assistant', $3, $4)`,
@@ -426,7 +456,24 @@ export const handler = createHandler(async (req) => {
   }
   const suppliedDate = body.rider_answers === undefined ? dateFromMessage(body.message) : null;
   if (suppliedDate) turn.travelDate = suppliedDate;
-  if (body.rider_answers === undefined) applyUserDestination(turn, body.message);
+  if (body.rider_answers === undefined) {
+    if (/\bfrom\b.+\bto\b/i.test(originalMessage)) turn.translatedDestination = undefined;
+    applyUserDestination(turn, originalMessage);
+    if (language !== 'en' && body.message !== originalMessage) {
+      // A new route invalidates old confirmations. A translation is never itself consent.
+      if (/\bfrom\b.+\bto\b/i.test(body.message)) {
+        const routeDestination = body.message.match(/\bfrom\b.+?\bto\b\s+(.+)/i)?.[1]?.slice(0, 500);
+        turn.translatedDestination = routeDestination;
+        turn.destinationVerification = { status: 'pending', query: routeDestination || originalMessage };
+        turn.confirmedPickup = undefined;
+        turn.pickupUnconfirmed = true;
+      } else {
+        // Accept typed confirmations only for a literal address the rider actually supplied.
+        const confirmation = /^Use (.+) as my (?:pickup|destination)[.!]?$/i.exec(body.message);
+        if (confirmation && originalMessage.includes(confirmation[1])) applyUserDestination(turn, body.message);
+      }
+    }
+  }
   const selectedAgeRange = getAgeRange(body.age_range)?.id || ageRangeFromMessage(body.message);
   if (selectedAgeRange) turn.riderEligibility = mergeAgeFacts(turn.riderEligibility, { age_range: selectedAgeRange });
   else {
@@ -439,6 +486,8 @@ export const handler = createHandler(async (req) => {
   systemPrompt += `\n\n${travelDateBlock(turn.travelDate)}`;
   systemPrompt += `\n\n${tripTimeFactsBlock(turn)}`;
 
+  if (body.language !== undefined) systemPrompt += '\nDraft all assistant prose and tool questions in English so the server can apply its eligibility and date checks. The server localizes the final reply. Preserve all official names and addresses.';
+
   // Load conversation history
   const existingMessages = await queryRows(
     `SELECT role, content FROM ${TABLES.MESSAGES}
@@ -446,7 +495,7 @@ export const handler = createHandler(async (req) => {
     [body.conversation_id]
   );
 
-  turn.locationMessages = [...existingMessages.filter(message => message.role === 'user' || message.role === 'human').map(message => String(message.content || '')), body.message];
+  turn.locationMessages = [...existingMessages.filter(message => message.role === 'user' || message.role === 'human').map(message => String(message.content || '')), ...(turn.translatedDestination ? [turn.translatedDestination] : []), body.message];
 
   // Build message history (filter empty/system, map roles)
   const messageHistory: Message[] = existingMessages
@@ -462,7 +511,7 @@ export const handler = createHandler(async (req) => {
   // Save user message
   await query(
     `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content) VALUES ($1, $2, $3)`,
-    [body.conversation_id, 'user', body.message]
+    [body.conversation_id, 'user', freeText ? originalMessage : body.message]
   );
 
   // Collect attachments from tool calls
@@ -494,6 +543,7 @@ export const handler = createHandler(async (req) => {
   const dateClarification = turn.travelDate?.error;
   let finalResponse = dateClarification || recordedBookingResponse || '';
   let dateRepairAttempted = false;
+  let providerRepairAttempted = false;
   let contextLimited = false;
   let searchedThisTurn = false;
   const statedTime = recordedBookingResponse || dateClarification ? null : ambiguousTripTime(body.message);
@@ -533,6 +583,15 @@ export const handler = createHandler(async (req) => {
           dateRepairAttempted = true;
           currentMessages.push({ role: 'assistant', content: outputContent }, { role: 'user', content: [{ text: `Calendar validation rejected your draft. ${travelDateBlock(turn.travelDate)} Rewrite the answer with the verified calendar date and weekday. Keep the existing provider results and other rider facts. Do not ask the rider to resolve an error in your own calendar calculation.` }] });
           continue;
+        }
+        const issue = checkProviderClaims(body.message, finalResponse, attachments);
+        if (issue) {
+          if (!providerRepairAttempted && iterations < MAX_TOOL_ITERATIONS) {
+            providerRepairAttempted = true;
+            currentMessages.push({ role: 'assistant', content: outputContent }, { role: 'user', content: [{ text: issue.instructions + ' Answer the entire original rider message again, including all questions about eligibility and other trip details, using the records already returned. Give only the standalone rider-facing answer. Do not refer to correction or internal feedback.' }] });
+            continue;
+          }
+          finalResponse = issue.fallback;
         }
         break;
       }
@@ -678,7 +737,7 @@ export const handler = createHandler(async (req) => {
       finalResponse = [...questions, 'Complete the questions below, then select Send answers.'].join(' ');
     }
   }
-  finalResponse = softenEligibilityClaims(finalResponse);
+  finalResponse = await localizeReply(bedrockClient, BEDROCK_MODEL_ID, language, softenEligibilityClaims(finalResponse), responseAttachments);
   await saveTurnContext(body.conversation_id, turn, Boolean(turn.answerGroup || body.rider_answers));
 
   // Save assistant response

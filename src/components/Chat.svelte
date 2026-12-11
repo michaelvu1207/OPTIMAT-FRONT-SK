@@ -1,4 +1,6 @@
 <script>
+    import RiderLanguageSelect from './RiderLanguageSelect.svelte';
+    import { riderLanguage, t } from '$lib/riderLanguage';
     import { onMount, createEventDispatcher, tick } from 'svelte';
     import { containDialogTab } from '$lib/utils/dialogFocus.js';
     import { fade, fly, slide } from 'svelte/transition';
@@ -214,7 +216,7 @@
     async function confirmManualAddress(messageId) {
         if (!manualAddress.trim()) return;
         const address = manualAddress.trim();
-        const sent = await handleSubmit(`Use ${address} as my ${manualAddressRole}.`);
+        const sent = await handleSubmit(`Use ${address} as my ${manualAddressRole}.`, {}, $riderLanguage === 'en' ? '' : `${$t(manualAddressRole === 'pickup' ? 'Pickup selected' : 'Destination selected')}: ${address}`);
         if (sent) manualAddressMessageId = null;
     }
 
@@ -228,7 +230,7 @@
         const previous = selectedAddresses.get(role);
         selectedAddresses = new Map(selectedAddresses).set(role, { key: addressChoiceKey(place), pending: true });
         const label = role === 'pickup' ? 'pickup' : 'destination';
-        const sent = await handleSubmit(`Use ${addressChoiceLabel(place)} as my ${label}.`);
+        const sent = await handleSubmit(`Use ${addressChoiceLabel(place)} as my ${label}.`, {}, $riderLanguage === 'en' ? '' : `${$t(label === 'pickup' ? 'Pickup selected' : 'Destination selected')}: ${addressChoiceLabel(place)}`);
         if (conversationId !== selectedConversationId) return;
         if (!sent) {
             const restored = new Map(selectedAddresses);
@@ -238,7 +240,7 @@
             return;
         }
         selectedAddresses = new Map(selectedAddresses).set(role, { key: addressChoiceKey(place), pending: false });
-        responseAnnouncement = `${role === 'pickup' ? 'Pickup' : 'Destination'} selected: ${place.address}. New response available in the conversation.`;
+        responseAnnouncement = `${$t(role === 'pickup' ? 'Pickup selected' : 'Destination selected')}: ${place.address}. ${$t('New response available in the conversation.')}`;
         dispatch('addressFound', {
             address: place.address,
             messageRole: 'attachment_selection',
@@ -424,7 +426,7 @@
       const destination = tripDestination.trim();
       if (!pickup || !destination || resolvingPickup || resolvingDestination) return;
       const cid = conversationId;
-      if (await handleSubmit(`I need a ride from ${pickup} to ${destination}.`, { tripLocations: { pickup, destination } }) &&
+      if (await handleSubmit(`I need a ride from ${pickup} to ${destination}.`, { tripLocations: { pickup, destination } }, $riderLanguage === 'en' ? '' : `${$t("Pickup")}: ${pickup}\n${$t("Destination")}: ${destination}`) &&
           cid === conversationId) {
         selectedAddresses = new Map();
         tripFormOpen = false;
@@ -438,12 +440,20 @@
       answerDraft = { ...answerDraft, ...change };
     }
 
+    function questionLabel(question, language, translate) {
+      const label = translate(question.question);
+      if (label !== question.question) return label;
+      const time = /^What does (.+) mean for your trip\?$/.exec(question.question);
+      if (time) return translate('What does {value} mean for your trip?').replace('{value}', () => time[1]);
+      return question.localizedLanguage === language ? question.localizedQuestion || label : label;
+    }
+
     function missingAnswers(group, questions, draft) {
       const missing = [];
       if (group.age && !draft?.age) missing.push('Choose an age range.');
       if (group.residence && !draft?.residence.trim()) missing.push('Enter your city of residence.');
       for (const question of questions) {
-        if (!draft?.binary[question.id]) missing.push(`Answer “${question.question}”`);
+        if (!draft?.binary[question.id]) missing.push($riderLanguage === 'en' ? `Answer “${question.question}”` : 'Please answer the remaining question.');
       }
       return missing;
     }
@@ -455,9 +465,9 @@
       const cid = conversationId;
       const residence = draft.residence.trim();
       const summary = [
-        ...(group.age ? [`Age range: ${ageOptions.find(option => option.id === draft.age)?.label}`] : []),
-        ...(group.residence ? [`City of residence: ${residence}`] : []),
-        ...questions.map(question => `${question.question} ${draft.binary[question.id].label}`),
+        ...(group.age ? [`${$t("Age range")}: ${$t(ageOptions.find(option => option.id === draft.age)?.label)}`] : []),
+        ...(group.residence ? [`${$t("City of residence")}: ${residence}`] : []),
+        ...questions.map(question => `${questionLabel(question, $riderLanguage, $t)} ${$t(draft.binary[question.id].label)}`),
       ].join('\n');
       const binary = questions.map(question => ({ question_id: question.id, answer: draft.binary[question.id].value }));
       const sent = await handleSubmit(summary, { riderAnswers: {
@@ -786,12 +796,22 @@
     /** Which message's trip strip most recently showed "Copied". */
     let copiedTripFor = null;
 
+    function tripDateLabel(trip, language) {
+        if (language === 'en' || !/^\d{4}-\d{2}-\d{2}$/.test(trip.date || '')) return trip.dateDisplay;
+        const date = new Date(trip.date + 'T12:00:00Z');
+        if (!Number.isFinite(date.getTime())) return trip.dateDisplay;
+        return new Intl.DateTimeFormat(language, { calendar: 'gregory', dateStyle: 'full', timeZone: 'UTC' }).format(date);
+    }
+
     async function copyTripDetails(trip, messageId) {
         const when = trip.arriveBy ? `arriving by ${trip.time}` : `pickup at ${trip.time}`;
         const leg = trip.tripType === 'round_trip' ? `round trip, returning at ${trip.returnTime}` : 'one way';
         try {
             await navigator.clipboard.writeText(
-                `${trip.dateDisplay}, ${when}, from ${trip.origin} to ${trip.destination}, ${leg}.`
+                $riderLanguage === 'en' ? `${trip.dateDisplay}, ${when}, from ${trip.origin} to ${trip.destination}, ${leg}.` :
+                  [tripDateLabel(trip, $riderLanguage), `${$t(trip.arriveBy ? 'Arrival time' : 'Pickup time')}: ${trip.time}`,
+                    `${$t('Pickup')}: ${trip.origin}`, `${$t('Destination')}: ${trip.destination}`,
+                    trip.tripType === 'round_trip' ? $t('round trip, back at {value}').replace('{value}', () => trip.returnTime) : $t('one way')].join('\n')
             );
             copiedTripFor = messageId;
             setTimeout(() => { if (copiedTripFor === messageId) copiedTripFor = null; }, 2000);
@@ -1349,6 +1369,12 @@
       shouldRestoreComposerFocus = composerElement.contains(event.target);
     }
 
+    function localizedError(message, language, translate) {
+      const result = translate(message);
+      if (language === 'en' || result !== message) return result;
+      return translate('Please try again.');
+    }
+
     function cancelActiveRequest() {
       if (!activeChatController) return;
       statusMessage = 'Response stopped. You can edit or send another message.';
@@ -1391,7 +1417,7 @@
       };
     });
 
-    async function handleSubmit(confirmedChoice = null, fields = {}) {
+    async function handleSubmit(confirmedChoice = null, fields = {}, displayText = '') {
       if (composerNeedsForm && typeof confirmedChoice !== 'string') return false;
       const content = typeof confirmedChoice === 'string' ? confirmedChoice : userInput;
       if (loading || !content.trim() || !serverOnline || initializing || !conversationId) {
@@ -1411,9 +1437,13 @@
       const controller = new AbortController();
       activeChatController = controller;
 
+      const replyLanguage = $riderLanguage;
+      const translateAtSend = $t;
       const newMessage = {
+        language: replyLanguage,
         role: 'human',
         content,
+        displayText,
         id: `human-${Date.now()}`
       };
       messages = [...messages, newMessage];
@@ -1424,7 +1454,7 @@
         const { data: chatResponse, error: apiError } = await sendChatMessage(
           conversationId,
           newMessage.content,
-          { signal: controller.signal, timeoutMs: 45000, ...fields }
+          { signal: controller.signal, language: replyLanguage, timeoutMs: 45000, ...fields }
         );
         if (apiError) throw apiError;
         if (!chatResponse) throw new Error('The chat server returned no response.');
@@ -1437,12 +1467,13 @@
         const displayContent = responseContent.trim()
           ? responseContent
           : hasProviderResults
-            ? 'Here are the results for this trip. The provider details are in the results panel.'
+            ? translateAtSend('Here are the results for this trip. The provider details are in the results panel.')
             : '';
 
         if (displayContent) {
           const finalMessage = {
             role: 'ai',
+            language: replyLanguage,
             content: displayContent,
             id: `ai-${Date.now()}`
           };
@@ -2111,33 +2142,34 @@
 </script>
   <div class="chat-layout flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-background">
     <!-- Top status bar -->
-    <div class="flex-shrink-0 border-b border-border/40 px-3 py-2 bg-muted/30">
+    <div class="conversation-bar flex-shrink-0 border-b border-border/40 px-3 py-2 bg-muted/30">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <!-- Left side: status indicators -->
         <div class="flex items-center gap-2">
           {#if !serverOnline}
             <div class="w-2 h-2 rounded-full bg-destructive"></div>
-            <span class="text-sm text-foreground">Chat server offline</span>
+            <span class="text-sm text-foreground">{$t("Chat server offline")}</span>
           {:else if isViewingExample}
-            <span class="text-sm text-foreground">Viewing Example</span>
+            <span class="text-sm text-foreground">{$t("Viewing Example")}</span>
           {:else if conversationId}
             <div class="w-2 h-2 rounded-full bg-green-500"></div>
-            <span class="text-sm text-foreground">Active conversation</span>
+            <span class="active-conversation-label text-sm text-foreground">{$t("Active conversation")}</span>
           {:else}
             <div class="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></div>
-            <span class="text-sm text-foreground">Initializing...</span>
+            <span class="text-sm text-foreground">{$t("Initializing...")}</span>
           {/if}
         </div>
 
-        <!-- Right side: action buttons -->
-        <div class="flex items-center gap-2">
+        <!-- Conversation controls -->
+        <div class="flex flex-wrap items-center gap-2">
+          <RiderLanguageSelect />
           <button
 	            type="button"
 	            onclick={startNewConversation}
             disabled={loading || initializing}
             class="min-h-11 rounded-lg bg-primary disabled:opacity-50 px-3 py-1.5 text-base font-semibold text-primary-foreground transition hover:bg-primary/90"
           >
-            New Chat
+            {$t("New Chat")}
           </button>
         </div>
       </div>
@@ -2150,7 +2182,7 @@
       bind:this={chatWindowElement}
       onscroll={trackConversationScroll}
       role="region"
-      aria-label="Conversation history"
+      aria-label={$t("Conversation history")}
       tabindex="0"
       class="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-3 chat-messages focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
     >
@@ -2159,7 +2191,7 @@
         {@const segments = message.role === 'ai' ? buildMessageSegments(message.id, message.content) : []}
         <div
           role="article"
-          aria-label={message.role === 'human' ? 'Your message' : 'OPTIMAT response'}
+          aria-label={$t(message.role === 'human' ? 'Your message' : 'OPTIMAT response')}
           data-message-role={message.role}
           tabindex="-1"
           class="flex gap-2 {message.role === 'human' ? 'justify-end' : 'justify-start'}"
@@ -2182,37 +2214,37 @@
               : 'bg-muted text-foreground rounded-2xl rounded-tl-sm px-3 py-2'
           }">
             {#if message.role === 'human'}
-              <p class="text-sm whitespace-pre-wrap">{message.content}</p>
+              <p lang={message.language} dir="auto" class="text-sm whitespace-pre-wrap">{message.displayText || message.content}</p>
             {:else if isGreeting}
               <div class="text-sm chat-markdown" data-testid={isPhone ? 'mobile-greeting' : 'desktop-greeting'}>
-                <p>{starterGreeting}</p>
+                <p>{$t(starterGreeting)}</p>
               </div>
               {#if !isViewingExample}
-                <div class="mt-3 flex flex-col gap-2" role="group" aria-label="What would you like to do?" data-starter-choices>
+                <div class="mt-3 flex flex-col gap-2" role="group" aria-label={$t("What would you like to do?")} data-starter-choices>
                   {#each starterOptions as option (option.label)}
                     <button
                       type="button"
                       class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
                       disabled={loading || !serverOnline || initializing || !conversationId || composerNeedsForm}
-                      onclick={() => option.opensTripForm ? openTripForm() : handleSubmit(option.message)}
-                    >{option.label}</button>
+                      onclick={() => option.opensTripForm ? openTripForm() : handleSubmit(option.message, {}, $riderLanguage === 'en' ? '' : $t(option.label))}
+                    >{$t(option.label)}</button>
                   {/each}
                 </div>
                 {#if tripFormOpen}
-                  <form class="mt-3 grid gap-2 rounded-lg border border-border bg-background p-3" aria-label="Trip locations"
+                  <form class="mt-3 grid gap-2 rounded-lg border border-border bg-background p-3" aria-label={$t("Trip locations")}
                     onsubmit={(event) => { event.preventDefault(); submitTripLocations(); }}>
-                    <p id="trip-location-help" class="text-sm">Enter a place name, street address, or landmark for each location.</p>
-                    <TripLocationInput id="trip-pickup" label="Where are you starting from? (Pickup)"
-                      bind:value={tripPickup} bind:resolving={resolvingPickup} missingMessage="Enter your pickup location." />
-                    <TripLocationInput id="trip-destination" label="Where are you going? (Destination)"
-                      bind:value={tripDestination} bind:resolving={resolvingDestination} missingMessage="Enter your destination." />
+                    <p id="trip-location-help" class="text-sm">{$t("Enter a place name, street address, or landmark for each location.")}</p>
+                    <TripLocationInput id="trip-pickup" label={$t("Where are you starting from? (Pickup)")}
+                      bind:value={tripPickup} bind:resolving={resolvingPickup} missingMessage={$t("Enter your pickup location.")} />
+                    <TripLocationInput id="trip-destination" label={$t("Where are you going? (Destination)")}
+                      bind:value={tripDestination} bind:resolving={resolvingDestination} missingMessage={$t("Enter your destination.")} />
                     <div class="flex flex-wrap gap-2">
                       <!-- Keep the inline suggestion list from moving the buttons between pointer down and click. -->
                       <button type="submit" onmousedown={(event) => event.preventDefault()}
                         disabled={loading || !serverOnline || !conversationId || resolvingPickup || resolvingDestination || !tripPickup.trim() || !tripDestination.trim()}
-                        class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">Send trip details</button>
+                        class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">{$t("Send trip details")}</button>
                       <button type="button" disabled={loading} onmousedown={(event) => event.preventDefault()} onclick={() => { tripFormOpen = false; }}
-                        class="min-h-11 rounded border border-border px-3 disabled:opacity-50">Cancel</button>
+                        class="min-h-11 rounded border border-border px-3 disabled:opacity-50">{$t("Cancel")}</button>
                     </div>
                   </form>
                 {/if}
@@ -2221,18 +2253,18 @@
               <!-- AI message: prose with each provider's card under the paragraph naming it -->
               {#each segments as segment, segmentIndex (segmentIndex)}
                 {#if segment.kind === 'markdown'}
-                  <div class="text-sm chat-markdown">
+                  <div lang={message.language} dir="auto" class="text-sm chat-markdown">
                     {@html renderMarkdown(segment.text)}
                   </div>
                 {:else if segment.kind === 'trip'}
                   <!-- The trip as a dispatcher will need to hear it, so the rider can read it out. -->
-                  <div class="mt-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2" aria-label="Trip to book">
+                  <div class="mt-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2" aria-label={$t("Trip to book")}>
                     <div class="flex items-start justify-between gap-3">
                       <div class="min-w-0 text-sm">
                         <div class="font-semibold text-foreground">
-                          {segment.trip.dateDisplay} · {segment.trip.arriveBy ? 'arrive by' : 'pickup'} {segment.trip.time}
+                          {tripDateLabel(segment.trip, $riderLanguage)} · {segment.trip.arriveBy ? $t("arrive by") : $t("pickup")} {segment.trip.time}
                           <span class="font-normal text-foreground">
-                            · {segment.trip.tripType === 'round_trip' ? `round trip, back at ${segment.trip.returnTime}` : 'one way'}
+                            · {segment.trip.tripType === 'round_trip' ? $t('round trip, back at {value}').replace('{value}', () => segment.trip.returnTime) : $t("one way")}
                           </span>
                         </div>
                         <div class="mt-0.5 text-foreground">
@@ -2244,11 +2276,11 @@
                         class="shrink-0 rounded-md bg-primary/10 px-2 py-1 text-sm font-medium text-primary transition hover:bg-primary/15"
                         onclick={(event) => { event.stopPropagation(); copyTripDetails(segment.trip, message.id); }}
                       >
-                        {copiedTripFor === message.id ? 'Copied' : 'Copy trip details'}
+                        {copiedTripFor === message.id ? $t("Copied") : $t("Copy trip details")}
                       </button>
                     </div>
                     <p class="mt-1 text-sm text-foreground">
-                      OPTIMAT can't book for you — call one of these and read them the details.
+                      {$t("OPTIMAT can't book for you — call one of these and read them the details.")}
                     </p>
                   </div>
                 {:else if segment.kind === 'transit'}
@@ -2284,29 +2316,29 @@
                   {#if getAttachmentData(message.id, 'rider_answer_group')}
                     {@const group = getAttachmentData(message.id, 'rider_answer_group')}
                     {@const questions = (binaryChoices?.questions || []).filter(question => group.questionIds.includes(question.id))}
-                    {@const ageOptions = [...(ageChoices?.options || []), { id: 'declined', label: 'Would rather not say' }]}
+                    {@const ageOptions = [...(ageChoices?.options || []), { id: 'declined', label: $t("Would rather not say") }]}
                     {@const submitted = submittedAnswers.get(group.id)}
                     {@const draft = submitted || (answerDraft.id === group.id ? answerDraft : null)}
                     {@const missing = missingAnswers(group, questions, draft)}
                     {@const editable = activeAnswerGroup?.id === group.id && !submitted && !tripFormOpen}
-                    <form class="space-y-3 rounded-lg border border-border bg-background p-3" aria-label="Rider questions"
+                    <form class="space-y-3 rounded-lg border border-border bg-background p-3" aria-label={$t("Rider questions")}
                       onsubmit={(event) => { event.preventDefault(); submitAnswers(group, questions, ageOptions); }}>
                       {#if group.age}
                         <fieldset disabled={!editable || loading}>
-                          <legend class="text-sm font-semibold">Choose your age range</legend>
-                          <p class="text-sm">This helps check provider age requirements. You do not need to share your exact age.</p>
+                          <legend class="text-sm font-semibold">{$t("Choose your age range")}</legend>
+                          <p class="text-sm">{$t("This helps check provider age requirements. You do not need to share your exact age.")}</p>
                           <div class="mt-2 flex flex-wrap gap-2">
                             {#each ageOptions as option (option.id)}
                               <button type="button" aria-pressed={draft?.age === option.id}
                                 class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                                onclick={() => updateAnswerDraft(group.id, { age: option.id })}>{option.label}</button>
+                                onclick={() => updateAnswerDraft(group.id, { age: option.id })}>{$t(option.label)}</button>
                             {/each}
                           </div>
                         </fieldset>
                       {/if}
                       {#if group.residence}
                         <div>
-                          <label for={`residence-${group.id}`} class="text-sm font-semibold">What city do you live in?</label>
+                          <label for={`residence-${group.id}`} class="text-sm font-semibold">{$t("What city do you live in?")}</label>
                           <input id={`residence-${group.id}`} maxlength="150" value={draft?.residence || ''}
                             disabled={!editable || loading} oninput={(event) => updateAnswerDraft(group.id, { residence: event.currentTarget.value })}
                             class="mt-2 min-h-11 w-full rounded border border-border bg-background px-3 text-base" />
@@ -2314,38 +2346,38 @@
                       {/if}
                       {#each questions as question (question.id)}
                         <fieldset disabled={!editable || loading}>
-                          <legend class="text-sm font-semibold">{question.question}</legend>
+                          <legend class="text-sm font-semibold">{questionLabel(question, $riderLanguage, $t)}</legend>
                           {#if /^do you have (?:a |any )?disabilit(?:y|ies)\?$/i.test(question.question.trim())}
-                            <p class="text-sm">You do not need to share a diagnosis. You can choose “Would rather not say.”</p>
+                            <p class="text-sm">{$t("You do not need to share a diagnosis. You can choose “Would rather not say.”")}</p>
                           {/if}
                           <div class="mt-2 flex flex-wrap gap-2">
                             {#each binaryChoices.options || [] as option (option.value)}
                               <button type="button" aria-pressed={draft?.binary[question.id]?.value === option.value}
                                 class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                                onclick={() => updateAnswerDraft(group.id, { binary: { ...draft?.binary, [question.id]: option } })}>{option.label}</button>
+                                onclick={() => updateAnswerDraft(group.id, { binary: { ...draft?.binary, [question.id]: option } })}>{$t(option.label)}</button>
                             {/each}
                           </div>
                         </fieldset>
                       {/each}
                       {#if editable}
                         <p id={`missing-${group.id}`} class="text-sm" role="status">
-                          {missing.length ? missing.join(' ') : 'All questions answered. You can send your answers.'}
+                          {missing.length ? missing.map(item => $t(item)).join(' ') : $t("All questions answered. You can send your answers.")}
                         </p>
                         <button type="submit" aria-describedby={`missing-${group.id}`}
                           disabled={missing.length > 0 || loading || !serverOnline || !conversationId}
-                          class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">Send answers</button>
+                          class="min-h-11 rounded bg-primary px-3 text-primary-foreground disabled:opacity-50">{$t("Send answers")}</button>
                       {:else if submitted}
-                        <p class="text-sm">Answers sent.</p>
+                        <p class="text-sm">{$t("Answers sent.")}</p>
                       {/if}
                     </form>
                   {:else if isViewingExample && (ageChoices?.options?.length || binaryChoices?.questions?.length)}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm">
                       {#if ageChoices?.options?.length}
-                        <p class="font-semibold">Choose your age range</p>
+                        <p class="font-semibold">{$t("Choose your age range")}</p>
                         <p>{ageChoices.options.map(option => option.label).join(' · ')}</p>
                       {/if}
                       {#each binaryChoices?.questions || [] as question (question.id)}
-                        <p class="mt-2 font-semibold">{question.question}</p>
+                        <p class="mt-2 font-semibold">{questionLabel(question, $riderLanguage, $t)}</p>
                         <p>{(binaryChoices.options || []).map(option => option.label).join(' · ')}</p>
                       {/each}
                     </div>
@@ -2353,14 +2385,14 @@
 
                   {#if addressCard?.pendingDestination}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm text-foreground" role="status" data-destination-pending>
-                      <h3 class="font-semibold">Destination not yet confirmed</h3>
-                      <p class="mt-2">Please confirm one of the possible locations below, or enter another address. A map match does not confirm the exact department or building.</p>
+                      <h3 class="font-semibold">{$t("Destination not yet confirmed")}</h3>
+                      <p class="mt-2">{$t("Please confirm one of the possible locations below, or enter another address. A map match does not confirm the exact department or building.")}</p>
                     </div>
                   {/if}
 
                   {#if addressPlaces.length > 0}
                     <div class="rounded-lg border border-border/60 bg-background/60 px-3 py-2">
-                      <div class="text-sm font-semibold text-foreground mb-1">Choose a location</div>
+                      <div class="text-sm font-semibold text-foreground mb-1">{$t("Choose a location")}</div>
                       <div class="flex flex-col gap-2">
                         {#each addressPlaces as place (addressChoiceKey(place))}
                           <div class="rounded-md bg-muted/60 p-3 text-sm text-foreground" data-address-choice={place.address}>
@@ -2370,12 +2402,12 @@
                             <div class="break-words">{place.address}</div>
                             {#if place.building}<div class="mt-1">{place.building}</div>{/if}
                             {#if place.verificationStatus === 'official' && place.sourceUrl}
-                              <a class="mt-2 inline-block text-primary underline" href={place.sourceUrl} target="_blank" rel="noopener noreferrer">Official address source — please confirm</a>
+                              <a class="mt-2 inline-block text-primary underline" href={place.sourceUrl} target="_blank" rel="noopener noreferrer">{$t("Official address source — please confirm")}</a>
                             {/if}
                             {#if ['Street', 'Locality', 'PostalCode', 'Region', 'Country', 'District', 'SubDistrict', 'SubRegion'].includes(place.placeType)}
-                              <p class="mt-2">This is an area or road, not a specific pickup or destination. Enter a full street address or search for a specific facility.</p>
+                              <p class="mt-2">{$t("This is an area or road, not a specific pickup or destination. Enter a full street address or search for a specific facility.")}</p>
                             {:else if !place.selectable}
-                              <p class="mt-2">Destination not yet confirmed. This result does not verify the requested facility or department.</p>
+                              <p class="mt-2">{$t("Destination not yet confirmed. This result does not verify the requested facility or department.")}</p>
                             {:else if !isViewingExample}
                               <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label={addressChoiceLabel(place)}>
                                 {#each place.role ? [place.role] : ['pickup', 'destination'] as role}
@@ -2390,7 +2422,7 @@
                                       selectAddressPlace(place, role);
                                     }}
                                   >
-                                    {isSelected ? selected.pending ? 'Confirming...' : `${role === 'pickup' ? 'Pickup' : 'Destination'} selected` : `Use as ${role}`}
+                                    {isSelected ? selected.pending ? $t('Confirming...') : $t(role === 'pickup' ? 'Pickup selected' : 'Destination selected') : $t(role === 'pickup' ? 'Use as pickup' : 'Use as destination')}
                                   </button>
                                 {/each}
                               </div>
@@ -2404,29 +2436,29 @@
                   {#if addressCard?.showManualEntry && !isViewingExample}
                     <div class="rounded-lg border border-border bg-background p-3 text-sm">
                       <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 font-medium text-foreground hover:bg-muted disabled:opacity-60" disabled={loading || !serverOnline || initializing} onclick={() => enterAddress(message.id, addressPlaces)}>
-                        {addressPlaces.some(place => place.selectable) ? 'None of these — enter an address' : 'Enter an address'}
+                        {addressPlaces.some(place => place.selectable) ? $t("None of these — enter an address") : $t("Enter an address")}
                       </button>
                       {#if manualAddressMessageId === message.id}
                         <form class="mt-3 flex flex-col gap-2" onsubmit={(event) => { event.preventDefault(); confirmManualAddress(message.id); }}>
-                          <label class="font-medium" for={`manual-role-${message.id}`}>Use this address as</label>
+                          <label class="font-medium" for={`manual-role-${message.id}`}>{$t("Use this address as")}</label>
                           <select id={`manual-role-${message.id}`} class="min-h-11 rounded border border-border bg-background px-3 text-foreground" bind:value={manualAddressRole}>
-                            <option value="pickup">Pickup</option>
-                            <option value="destination">Destination</option>
+                            <option value="pickup">{$t("Pickup")}</option>
+                            <option value="destination">{$t("Destination")}</option>
                           </select>
-                          <label class="font-medium" for={`manual-address-${message.id}`}>Full street address and city</label>
+                          <label class="font-medium" for={`manual-address-${message.id}`}>{$t("Full street address and city")}</label>
                           <input id={`manual-address-${message.id}`} class="min-h-11 w-full rounded border border-border bg-background px-3 text-foreground" bind:value={manualAddress} required placeholder="Street number, street name, city, state" />
-                          <button type="submit" class="min-h-11 self-start rounded-lg border border-primary px-3 py-2 font-medium text-foreground disabled:opacity-60" disabled={loading || !serverOnline || !manualAddress.trim()}>Confirm address</button>
+                          <button type="submit" class="min-h-11 self-start rounded-lg border border-primary px-3 py-2 font-medium text-foreground disabled:opacity-60" disabled={loading || !serverOnline || !manualAddress.trim()}>{$t("Confirm address")}</button>
                         </form>
                       {/if}
                     </div>
                   {/if}
 
                   {#if timeChoices?.options?.length}
-                    <div role="group" aria-label={timeChoices.question} class="rounded-lg border border-border bg-background p-3" data-time-choices>
-                      <p class="text-sm font-semibold">{timeChoices.question}</p>
+                    <div role="group" aria-label={questionLabel(timeChoices, $riderLanguage, $t)} class="rounded-lg border border-border bg-background p-3" data-time-choices>
+                      <p class="text-sm font-semibold">{questionLabel(timeChoices, $riderLanguage, $t)}</p>
                       <div class="mt-2 flex flex-wrap gap-2">
                         {#each timeChoices.options as option}
-                          <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm font-medium" disabled={loading || !serverOnline || composerNeedsForm} onclick={() => handleSubmit(option.message)}>{option.label}</button>
+                          <button type="button" class="min-h-11 rounded-lg border border-primary px-3 py-2 text-sm font-medium" disabled={loading || !serverOnline || composerNeedsForm} onclick={() => handleSubmit(option.message, {}, $riderLanguage === 'en' ? '' : $t(option.label))}>{$t(option.label)}</button>
                         {/each}
                       </div>
                     </div>
@@ -2434,7 +2466,7 @@
                   {#if routePlanner}<RoutePlanner plan={routePlanner} />{/if}
                   {#if providerInfo}
                     <details class="rounded-lg border border-border bg-background p-3" data-provider-details-disclosure>
-                      <summary class="cursor-pointer text-sm font-semibold">View provider details</summary>
+                      <summary class="cursor-pointer text-sm font-semibold">{$t("View provider details")}</summary>
                       <div class="mt-3"><ProviderDetails info={providerInfo} /></div>
                     </details>
                   {/if}
@@ -2442,12 +2474,12 @@
                   {#if webSearch}
                     <details class="rounded-lg border border-border/60 bg-background/60 px-3 py-2">
                       <summary class="cursor-pointer text-sm text-foreground select-none">
-                        Web search
+                        {$t("Web search")}
                       </summary>
                       {#if typeof webSearch?.answer === 'string' && webSearch.answer.trim() && !/^[\s]*[\[{]/.test(webSearch.answer)}
                         <div class="mt-2 text-sm text-foreground whitespace-pre-wrap">{webSearch.answer}</div>
                       {:else}
-                        <p class="mt-2 text-sm text-foreground">No additional source summary is available.</p>
+                        <p class="mt-2 text-sm text-foreground">{$t("No additional source summary is available.")}</p>
                       {/if}
                       {#if Array.isArray(webSearch?.sources)}
                         <div class="mt-2 space-y-1">
@@ -2545,7 +2577,7 @@
                   <div class="w-1.5 h-1.5 bg-purple-500/70 rounded-full animate-bounce" style="animation-delay: 150ms"></div>
                   <div class="w-1.5 h-1.5 bg-purple-500/70 rounded-full animate-bounce" style="animation-delay: 300ms"></div>
                 </div>
-                <span class="text-sm text-purple-600 dark:text-purple-300 font-medium">Thinking...</span>
+                <span class="text-sm text-purple-600 dark:text-purple-300 font-medium">{$t("Thinking...")}</span>
               </div>
             {/if}
           </div>
@@ -2571,7 +2603,7 @@
             aria-controls="chat-examples"
             onclick={() => { examplesExpanded = !examplesExpanded; }}
           >
-            {examplesExpanded ? 'Hide examples' : 'Show examples'}
+            {examplesExpanded ? $t("Hide examples") : $t("Show examples")}
           </button>
           <div id="chat-examples" hidden={!examplesExpanded} class="mt-3">
             {#if examplesExpanded}
@@ -2583,21 +2615,21 @@
 
       {#if error}
         <div role="alert" class="bg-destructive/10 border border-destructive/40 text-destructive p-3 rounded-lg text-sm">
-          {error}
+          {localizedError(error, $riderLanguage, $t)}
         </div>
       {/if}
       {#if statusMessage}
         <div class="bg-muted border border-border/60 text-foreground p-3 rounded-lg text-sm" aria-live="polite">
-          {statusMessage}
+          {$t(statusMessage)}
         </div>
       {/if}
 
     </div>
 
-    <div role="status" aria-live="polite" aria-atomic="true" class="sr-only">{responseAnnouncement}</div>
+    <div role="status" aria-live="polite" aria-atomic="true" class="sr-only">{$t(responseAnnouncement)}</div>
     {#if unreadResponse}
       <button type="button" onclick={jumpToLatestMessage} class="self-center shrink-0 rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-primary">
-        Jump to latest message
+        {$t("Jump to latest message")}
       </button>
     {/if}
 
@@ -2612,21 +2644,21 @@
 	        class="chat-composer flex-shrink-0 border-t border-border/40 bg-card px-3 py-3"
 	      >
         {#if composerNeedsForm}
-          <p class="text-sm" role="status">Complete the form in the conversation to send your answers.</p>
+          <p class="text-sm" role="status">{$t("Complete the form in the conversation to send your answers.")}</p>
         {/if}
-        <label for="chat-question" class="composer-label mb-2 block text-sm font-medium text-foreground">Your question</label>
+        <label for="chat-question" class="composer-label mb-2 block text-sm font-medium text-foreground">{$t("Your question")}</label>
         <div class="composer-controls">
           <textarea
             id="chat-question"
             bind:this={messageInputElement}
             bind:value={userInput}
-            placeholder={serverOnline ? messageSuggestion : "Chat unavailable"}
+            placeholder={$t(serverOnline ? messageSuggestion : "Chat unavailable")}
             class="min-w-0 w-full resize-none rounded-lg border-2 border-primary/60 bg-background px-3 py-2 text-base shadow-sm placeholder:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[60px] max-h-[120px]"
             disabled={!serverOnline || initializing}
             aria-busy={loading}
             aria-describedby="chat-booking-notice"
 	            onkeydown={(e) => {
-	              if (e.key === 'Enter' && !e.shiftKey) {
+	              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
 	                e.preventDefault();
                 if (!loading) handleSubmit();
               }
@@ -2636,11 +2668,11 @@
             type="button"
             onclick={toggleRecording}
             disabled={loading || !serverOnline || initializing || isTranscribing}
-            aria-label={isTranscribing ? 'Transcribing voice input' : isRecording ? 'Stop voice recording' : 'Start voice input'}
+            aria-label={$riderLanguage === 'en' ? (isTranscribing ? 'Transcribing voice input' : isRecording ? 'Stop voice recording' : 'Start voice input') : $t(isTranscribing ? 'Transcribing...' : isRecording ? 'Stop recording' : 'Voice input (English)')}
             aria-pressed={isRecording}
             aria-busy={isTranscribing}
             aria-describedby="voice-input-status"
-            title={isTranscribing ? 'Transcribing voice input' : isRecording ? 'Stop voice recording' : 'Start voice input'}
+            title={$riderLanguage === 'en' ? (isTranscribing ? 'Transcribing voice input' : isRecording ? 'Stop voice recording' : 'Start voice input') : $t(isTranscribing ? 'Transcribing...' : isRecording ? 'Stop recording' : 'Voice input (English)')}
             class={`composer-action voice-button self-end shrink-0 rounded-lg border-2 px-4 py-2 text-base font-semibold transition flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-50 disabled:cursor-not-allowed ${
               isRecording
                 ? 'border-destructive bg-destructive text-white hover:bg-destructive/90'
@@ -2649,13 +2681,13 @@
           >
             {#if isTranscribing}
               <div aria-hidden="true" class="animate-spin rounded-full h-6 w-6 border-2 border-current border-t-transparent"></div>
-              <span>Transcribing...</span>
+              <span>{$t("Transcribing...")}</span>
             {:else if isRecording}
               <SquareIcon size={24} strokeWidth={2.5} aria-hidden="true" />
-              <span>Stop recording</span>
+              <span>{$t("Stop recording")}</span>
             {:else}
               <MicIcon size={24} strokeWidth={2.25} aria-hidden="true" />
-              <span>Voice input</span>
+              <span>{$t($riderLanguage === 'en' ? 'Voice input' : 'Voice input (English)')}</span>
             {/if}
           </button>
           <button
@@ -2663,32 +2695,32 @@
             type="button"
             onclick={loading ? cancelActiveRequest : handleSubmit}
             disabled={!loading && (!serverOnline || !userInput.trim() || composerNeedsForm)}
-            aria-label={loading ? 'Stop generating response' : 'Send message'}
+            aria-label={$t(loading ? 'Stop generating response' : 'Send message')}
             class="composer-action self-end px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-primary/50 disabled:opacity-50 disabled:cursor-not-allowed transition text-sm font-medium"
           >
             {#if loading}
               <div class="flex items-center gap-2">
                 <SquareIcon size={13} strokeWidth={2.5} />
-                <span>Stop</span>
+                <span>{$t("Stop")}</span>
               </div>
             {:else}
-              Send
+              {$t("Send")}
             {/if}
           </button>
         </div>
         <p id="chat-booking-notice" class="mt-2 text-sm leading-5 text-foreground">
-          OPTIMAT does not book rides.<span class="booking-contact">{' '}Contact the provider to book.</span>
+          {$t("OPTIMAT does not book rides.")}<span class="booking-contact">{' '}{$t("Contact the provider to book.")}</span>
         </p>
         {#if serverOnline}
           <div id="voice-input-status" role="status" aria-live="polite" aria-atomic="true" class="text-sm text-foreground mt-2 px-1">
             {#if isRecording}
-              Recording... tap Stop recording when finished. Then review your text and tap Send.
+              {$t("Recording... tap Stop recording when finished. Then review your text and tap Send.")}
             {:else if isTranscribing}
-              Converting your voice to text. Please wait, then review your text and tap Send.
+              {$t("Converting your voice to text. Please wait, then review your text and tap Send.")}
             {:else}
               <span class="composer-hint">
-                <span class="hidden md:inline">Enter to send · Shift+Enter for new line</span>
-                <span class="md:hidden">Type your question, then tap Send</span>
+                <span class="hidden md:inline">{$t("Enter to send · Shift+Enter for new line")}</span>
+                <span class="md:hidden">{$t("Type your question, then tap Send")}</span>
               </span>
             {/if}
           </div>
@@ -2900,7 +2932,7 @@
 	                  onclick={closeExampleForm}
                   class="px-4 py-2 text-foreground bg-muted hover:bg-muted/80 rounded-lg transition-colors text-sm font-medium"
                 >
-                  Cancel
+                  {$t("Cancel")}
                 </button>
                 <button
                   type="submit"
@@ -2978,6 +3010,21 @@
     }
 
     /* Leave room to read history with a keyboard open or in landscape. */
+    @container chat (max-width: 430px) and (max-height: 440px) {
+      .conversation-bar {
+        padding: 0.25rem 0.5rem;
+      }
+
+      .active-conversation-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+    }
+
     @container chat (max-height: 440px) {
       .chat-composer {
         padding: 0.5rem;

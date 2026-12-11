@@ -1,4 +1,6 @@
 <script>
+  import { t, riderLanguage } from '$lib/riderLanguage';
+  import { providerText } from '$lib/providers/riderCopy';
   import { formatEligibilityReqs, isFixedRouteProvider, membershipBillingNotice } from '$lib/providers/providerFields';
   import { guide, riderProgramName, riderRoutingDescription } from '../../infra/lambda/_shared/rider-terminology';
   import ProviderTimeline from './ProviderTimeline.svelte';
@@ -126,21 +128,21 @@
       <span class="shrink-0 text-base">{typeIcon(provider?.provider_type)}</span>
       <div class="min-w-0">
         <div class="break-words text-sm font-semibold text-foreground">{name}</div>
-        {#if name === guide.oneSeat.label}<p class="text-sm">A direct trip with no transfers.</p>{/if}
+        {#if name === guide.oneSeat.label}<p class="text-sm">{$t("A direct trip with no transfers.")}</p>{/if}
         {#if provider?.routing_type}
-          <div class="text-sm text-foreground">{riderRoutingDescription(provider.routing_type)}</div>
+          <div class="text-sm text-foreground">{$t(riderRoutingDescription(provider.routing_type))}</div>
         {/if}
       </div>
     </div>
     {#if !fixedRoute && qualified}
-      <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-800">You may qualify</span>
+      <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-800">{$t("You may qualify")}</span>
     {:else if !fixedRoute}
-      <span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">Confirm eligibility</span>
+      <span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">{$t("Confirm eligibility")}</span>
     {/if}
   </div>
 
   {#if typeof provider?.service_area_explanation === 'string' && provider.service_area_explanation.trim()}
-    <p class="mt-2 text-sm leading-relaxed text-foreground" data-service-area-explanation>{provider.service_area_explanation}</p>
+    <p class="mt-2 text-sm leading-relaxed text-foreground" data-service-area-explanation>{providerText($riderLanguage, provider, provider.service_area_explanation)}</p>
   {/if}
 
   <!-- The number is the point of the card, so it is the largest thing on it. -->
@@ -148,38 +150,38 @@
     {#if phone}
       <a
         href="tel:{phone.replace(/[^\d+]/g, '')}"
-        aria-label={`Call ${name} at ${phone}`}
+        aria-label={$riderLanguage === 'en' ? `Call ${name} at ${phone}` : `${$t('Call')} ${name} ${phone}`}
         class="text-base font-semibold text-primary hover:underline"
         on:click|stopPropagation
       >
-        📞 {phone}
+        📞 <bdi dir="ltr">{phone}</bdi>
       </a>
     {:else}
-      <span class="text-sm text-foreground">No phone number on file — see their website</span>
+      <span class="text-sm text-foreground">{$t("No phone number on file — see their website")}</span>
     {/if}
     {#if fare}
-      <span class="text-sm text-foreground">{fare}</span>
+      <span class="text-sm text-foreground">{providerText($riderLanguage, provider, fare)}</span>
     {/if}
   </div>
 
   {#if membershipBillingNotice(provider?.fare)}
-    <p class="mt-2 text-sm text-foreground" data-membership-notice>{membershipBillingNotice(provider.fare)}</p>
+    <p class="mt-2 text-sm text-foreground" data-membership-notice>{$t(membershipBillingNotice(provider.fare))}</p>
   {/if}
   <ProviderTimeline {provider} />
-  {#if !fixedRoute}<p class="mt-2 text-sm text-foreground">Contact the provider to confirm ride availability, especially for same-day trips.</p>{/if}
+  {#if !fixedRoute}<p class="mt-2 text-sm text-foreground">{$t("Contact the provider to confirm ride availability, especially for same-day trips.")}</p>{/if}
 
   {#if !fixedRoute && !qualified}
     <div class="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-      <span class="font-semibold">Ask when you call:</span> {missingFactsSentence(provider)}
+      <span class="font-semibold">{$t("Ask when you call:")}</span> {$riderLanguage === 'en' ? missingFactsSentence(provider) : $t('Confirm eligibility')}
       {#if requirements.length > 0}
-        <div class="mt-1 text-amber-800 dark:text-amber-300">{requirements.join(' · ')}</div>
+        <div class="mt-1 text-amber-800 dark:text-amber-300">{providerText($riderLanguage, provider, requirements.join(' · '))}</div>
       {/if}
     </div>
   {/if}
 
   {#if !hoursKnown}
     <div class="mt-1.5 text-sm text-foreground">
-      Operating hours aren't on file{trip?.time ? ` — confirm ${trip.time} works` : ' — confirm your time'}.
+      {$t("Operating hours aren't on file")}{ $riderLanguage !== 'en' ? ` · ${$t('Check with the provider')} ${trip?.time || ''}` : trip?.time ? ` — confirm ${trip.time} works` : ' — confirm your time'}.
     </div>
   {/if}
 
@@ -188,23 +190,23 @@
       <button
         type="button"
         class="rounded-md bg-muted px-2 py-1 font-medium text-foreground transition hover:bg-muted/70"
-        aria-label={`${selected ? 'Hide' : 'Show'} service area for ${name}`}
+        aria-label={$riderLanguage !== 'en' ? `${$t(selected ? 'Hide area' : 'Show service area')} · ${name}` : `${selected ? 'Hide' : 'Show'} service area for ${name}`}
         aria-pressed={selected}
         on:click|stopPropagation={() => onSelect(provider)}
       >
-        {selected ? 'Hide area' : 'Show service area'}
+        {selected ? $t("Hide area") : $t("Show service area")}
       </button>
     {/if}
     {#if website}
       <a
         href={website}
-        aria-label={`Visit ${name} website (opens in a new tab)`}
+        aria-label={`${$t('Website')} · ${name} ${$t('(opens in a new tab)')}`}
         target="_blank"
         rel="noopener noreferrer"
         class="text-primary hover:underline"
         on:click|stopPropagation
       >
-        Website
+        {$t("Website")}
       </a>
     {/if}
   </div>

@@ -7,6 +7,7 @@ import type { TravelDateState } from './travel-date.js';
 import type { TripTimeState } from './trip-time.js';
 
 type StoredTripState = {
+  translated_destination?: string;
   travel_date?: TravelDateState;
   rider_eligibility?: RiderEligibility;
   binary_questions?: BinaryQuestion[];
@@ -30,6 +31,7 @@ export async function loadTurnContext(conversationId: string): Promise<TurnConte
     }
     return {
       riderEligibility: (trip as StoredTripState).rider_eligibility || {},
+      translatedDestination: (trip as StoredTripState).translated_destination,
       answerGroup: (trip as StoredTripState).answer_group,
       pickupUnconfirmed: (trip as StoredTripState).pickup_unconfirmed,
       confirmedPickup: (trip as StoredTripState).confirmed_pickup,
@@ -110,7 +112,7 @@ export async function saveTurnContext(conversationId: string, turn: TurnContext,
          updated_at = NOW()`,
       [
         conversationId,
-        JSON.stringify({ rider_eligibility: turn.riderEligibility,
+        JSON.stringify({ translated_destination: turn.translatedDestination, rider_eligibility: turn.riderEligibility,
           answer_group: turn.answerGroup, pickup_unconfirmed: turn.pickupUnconfirmed, confirmed_pickup: turn.confirmedPickup, ...(turn.travelDate ? { travel_date: turn.travelDate } : {}), ...(turn.binaryQuestions?.length ? { binary_questions: turn.binaryQuestions } : {}), ...(turn.destinationVerification ? { destination_verification: turn.destinationVerification } : {}), ...(turn.tripTime && (turn.tripTime.pending || turn.tripTime.pickup || turn.tripTime.arrival) ? { trip_time: turn.tripTime } : {}) }),
         turn.latestAssessment ? JSON.stringify(turn.latestAssessment) : null,
       ],

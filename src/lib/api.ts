@@ -522,13 +522,14 @@ export async function deleteConversation(
 export async function sendChatMessage(
   conversationId: string,
   message: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; ageRange?: string; riderAnswers?: { group_id: string; age?: string; residence?: string; binary: { question_id: string; answer: string }[] }; tripLocations?: { pickup: string; destination: string } } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; language?: import('../../infra/lambda/_shared/rider-language').RiderLanguage; ageRange?: string; riderAnswers?: { group_id: string; age?: string; residence?: string; binary: { question_id: string; answer: string }[] }; tripLocations?: { pickup: string; destination: string } } = {},
 ): Promise<{ data: ChatResponse | null; error: Error | null }> {
   const { data, error } = await fetchEdgeFunction<ChatResponse>('chat', {
     method: 'POST',
     body: {
       conversation_id: conversationId,
       message,
+      ...(options.language ? { language: options.language } : {}),
       ...(options.riderAnswers ? { rider_answers: options.riderAnswers } : {}),
       ...(options.tripLocations ? { trip_locations: options.tripLocations } : {}),
       ...(options.ageRange ? { age_range: options.ageRange } : {}),

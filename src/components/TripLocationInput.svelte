@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { riderLanguage, t } from '$lib/riderLanguage';
   import { onDestroy } from 'svelte';
   import { getAddressSuggestions, getSuggestedAddress } from '$lib/api';
 
@@ -140,7 +141,7 @@
   onblur={() => closeSuggestions(false)}
 />
 {#if expanded}
-  <ul id={listId} role="listbox" aria-label={`${label} suggestions`} class="grid overflow-hidden rounded border border-border">
+  <ul id={listId} role="listbox" aria-label={$riderLanguage === 'en' ? `${label} suggestions` : label} class="grid overflow-hidden rounded border border-border">
     {#each options as suggestion, index (`${suggestion.name}|${suggestion.address}`)}
       <!-- svelte-ignore a11y_click_events_have_key_events (The combobox input handles keyboard selection.) -->
       <li
@@ -157,4 +158,4 @@
     {/each}
   </ul>
 {/if}
-<p id={`${id}-hint`} class="text-sm" role="status">{status || (value.trim() ? '' : missingMessage)}</p>
+<p id={`${id}-hint`} class="text-sm" role="status">{status && $riderLanguage !== 'en' && /^\d+ address /.test(status) ? $t('Address suggestions: {value}').replace('{value}', status.split(' ')[0]) : $t(status) || (value.trim() ? '' : missingMessage)}</p>

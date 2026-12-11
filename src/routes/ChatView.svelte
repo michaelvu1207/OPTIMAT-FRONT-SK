@@ -1,4 +1,5 @@
 <script>
+  import { t, riderLanguage } from '$lib/riderLanguage';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { derived } from 'svelte/store';
@@ -90,6 +91,21 @@
       }, 100);
     }
   }
+
+  export let active = true;
+  $: if (mounted) {
+    document.documentElement.lang = active ? $riderLanguage : 'en';
+    document.documentElement.dir = active && $riderLanguage === 'fa' ? 'rtl' : 'ltr';
+  }
+
+  onMount(() => {
+    const html = document.documentElement;
+    const previous = { lang: html.lang, dir: html.dir };
+    return () => {
+      html.lang = previous.lang;
+      html.dir = previous.dir;
+    };
+  });
 
   onMount(async () => {
     isPhone = window.matchMedia('(max-width: 767px)').matches;
@@ -986,8 +1002,8 @@
   <!-- What OPTIMAT is, and where to send feedback, shown once on load. -->
   <WelcomeDialog />
   <PageShell
-    title="AI Chat Assistant"
-    description="Converse with the assistant and review providers"
+    title={$t("AI Chat Assistant")}
+    description={$t("Converse with the assistant and review providers")}
     appMode={true}
     fitMobileViewport={true}
   >
@@ -999,7 +1015,7 @@
         <!-- Map style selector - floating overlay -->
         <div class="absolute top-2 left-2 z-10 rounded-md border border-border/50 bg-background/95 backdrop-blur px-2 py-1.5 shadow-sm">
           <select
-            aria-label="Map style"
+            aria-label={$t("Map style")}
             class="bg-transparent text-sm border-0 focus:ring-0 cursor-pointer"
             bind:value={currentMapStyleId}
             on:change={(e) => changeMapStyle(e.target.value)}
@@ -1166,13 +1182,13 @@
               </div>
               <div>
                 {#if loadingExamples}
-              <div class="text-sm text-foreground">Loading examples...</div>
+              <div class="text-sm text-foreground">{$t("Loading examples...")}</div>
                 {:else if examplesError}
               <div class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {examplesError}
               </div>
                 {:else if chatExamples.length === 0}
-              <div class="text-sm text-foreground">No examples available</div>
+              <div class="text-sm text-foreground">{$t("No examples available")}</div>
                 {:else}
               <!-- svelte-ignore a11y-click-events-have-key-events -->
               <!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -1246,7 +1262,7 @@
                         <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
                           <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" />
                         </svg>
-                        <span>Click to play</span>
+                        <span>{$t("Click to play")}</span>
                       </div>
                     </button>
                   </div>

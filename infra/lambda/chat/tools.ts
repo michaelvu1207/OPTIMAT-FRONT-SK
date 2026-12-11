@@ -54,6 +54,7 @@ export interface AssessEligibilityParams {
 }
 
 export interface TurnContext extends LocationContext, TripTimeContext {
+  translatedDestination?: string;
   travelDate?: TravelDateState;
   binaryQuestions?: BinaryQuestion[];
   answerGroup?: { id: string; questionIds: string[]; age: boolean; residence: boolean };
@@ -847,7 +848,7 @@ export function executeAssessEligibility(
     } else if (turn.riderEligibility.disabled === true && assessment.verdict === 'ineligible' &&
       (!assessment.exclusion_basis || ['disability', 'ada_approval'].includes(assessment.exclusion_basis))) {
       assessment = { ...assessment, verdict: 'verification_required', missing_fact: null,
-        reason: 'Retained as an option for a rider with a disability. The provider must confirm remaining requirements and any application steps.' };
+        reason: 'Retained as an option for a rider with a disability. The provider must confirm remaining eligibility requirements.' };
     }
     if (ageBounds(turn.riderEligibility) && !(turn.riderEligibility.disabled === false && isAdaParatransit(provider))) {
       const ageCheck = providerAgeCheck(provider.eligibility_requirement || provider.eligibility_reqs, turn.riderEligibility);
