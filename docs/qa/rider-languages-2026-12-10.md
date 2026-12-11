@@ -30,4 +30,10 @@ The original seven rider questions ran through the local chat handler with live 
 
 All seven replies used the selected language, included both eligibility conditions, left confirmation to the provider and omitted application instructions. An intermediate Tagalog reply used a word for drivers. After protecting the passenger term, a separate live rerun used “mga pasahero” in the reply and provider details.
 
-All 164 backend tests passed, as did both type checks, the frontend build, the secrets scan and mocked Edge regressions for languages, provider details and application timelines. This is a single synthetic case per language, without native-speaker review. Changes remain local and have not been deployed.
+All 164 backend tests passed, as did both type checks, the frontend build, the secrets scan and mocked Edge regressions for languages, provider details and application timelines. The live model retest used one synthetic case per language, without native-speaker review.
+
+## Production release on December 11
+
+Amplify job 133 completed build, deploy and verification for `6ff6284` on master. Edge loaded the released frontend from https://optimat.us/ at 320 and 1280 pixels and passed the seven-language regression with simulated API responses. The production API returned HTTP 200 for its health check and HTTP 400 for an unsupported rider language. These production checks did not create a passenger conversation.
+
+The chat Lambda reported Active and Successful with the tested ZIP SHA-256 `2Ml4H4EWL2zgVrH0Au4esvqjI9uZ2/f/zfW9ZCHAHlw=`. Its update used the pre-release RevisionId. The previous frontend was Amplify job 132 at `78e2a98`. The verified frontend archive, previous Lambda ZIP, pre-release Git bundle and rollback instructions are retained locally in `infra/.aws-sam/rider-languages-20261211.3T6ufD/`. A production rollback was not exercised.
