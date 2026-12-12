@@ -1,5 +1,6 @@
 <script>
     import RiderLanguageSelect from './RiderLanguageSelect.svelte';
+    import TripScheduleInput from './TripScheduleInput.svelte';
     import { riderLanguage, t } from '$lib/riderLanguage';
     import { onMount, createEventDispatcher, tick } from 'svelte';
     import { containDialogTab } from '$lib/utils/dialogFocus.js';
@@ -1478,7 +1479,9 @@
             id: `ai-${Date.now()}`
           };
           messages = [...messages, finalMessage];
-          responseAnnouncement = 'New response available in the conversation.';
+          responseAnnouncement = pendingAttachments.some(attachment => attachment.type === 'trip_schedule')
+            ? 'You can choose a travel date or time in the latest response.'
+            : 'New response available in the conversation.';
 
           // Handle attachments
           if (pendingAttachments.length > 0) {
@@ -1500,7 +1503,7 @@
         return true;
 
       } catch (e) {
-        if (fields.riderAnswers || fields.tripLocations) messages = messages.filter(message => message !== newMessage);
+        if (fields.riderAnswers || fields.tripLocations || fields.tripSchedule) messages = messages.filter(message => message !== newMessage);
         if (e?.name === 'AbortError' || controller.signal.aborted) {
           statusMessage = statusMessage || 'Response stopped.';
         } else {
@@ -2077,6 +2080,17 @@
       replies?.[replies.length - 1]?.focus({ preventScroll: true });
     }
 
+    async function submitTripSchedule(selection, message) {
+      const button = document.activeElement;
+      const sent = await handleSubmit(message, { tripSchedule: selection });
+      if (document.activeElement !== document.body && document.activeElement !== button) return;
+      if (sent) {
+        await jumpToLatestMessage();
+      } else if (button instanceof HTMLButtonElement) {
+        button.focus({ preventScroll: true });
+      }
+    }
+
     function openModal(element) {
       element.showModal();
       return { destroy: () => element.close() };
@@ -2189,6 +2203,8 @@
       {#each messages.filter(m => (m.role === 'ai' || m.role === 'human') && typeof m.content === 'string' && m.content.trim() !== '') as message, index (message.id || `${message.role}-${index}-${message.content.substring(0, 20)}`)}
         {@const isGreeting = message.id === 'initial-greeting' || message.id === 'new-conversation-greeting'}
         {@const segments = message.role === 'ai' ? buildMessageSegments(message.id, message.content) : []}
+        {@const schedule = !isViewingExample && !tripFormOpen && message.id === latestAssistant?.id
+          ? getAttachmentData(message.id, 'trip_schedule') : null}
         <div
           role="article"
           aria-label={$t(message.role === 'human' ? 'Your message' : 'OPTIMAT response')}
@@ -2208,7 +2224,7 @@
             </div>
           {/if}
 
-          <div class="message-bubble min-w-0 {isPhone && isGreeting ? 'flex-1' : segments.some((segment) => segment.kind !== 'markdown') ? 'max-w-[94%]' : 'max-w-[75%]'} {
+          <div class="message-bubble min-w-0 {schedule ? 'flex-1 max-w-lg' : isPhone && isGreeting ? 'flex-1' : segments.some((segment) => segment.kind !== 'markdown') ? 'max-w-[94%]' : 'max-w-[75%]'} {
             message.role === 'human'
               ? 'bg-primary text-primary-foreground rounded-2xl rounded-tr-sm px-3 py-2'
               : 'bg-muted text-foreground rounded-2xl rounded-tl-sm px-3 py-2'
@@ -2312,6 +2328,10 @@
                 {@const routePlanner = getAttachmentData(message.id, 'route_planner')}
 
                 <div class="mt-3 space-y-2">
+                  {#if schedule}
+                    <TripScheduleInput id={`schedule-${message.id}`} prompt={schedule} onSend={submitTripSchedule}
+                      disabled={loading || !serverOnline || !conversationId} />
+                  {/if}
 
                   {#if getAttachmentData(message.id, 'rider_answer_group')}
                     {@const group = getAttachmentData(message.id, 'rider_answer_group')}

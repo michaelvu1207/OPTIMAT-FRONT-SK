@@ -83,10 +83,10 @@ function mockDatabase(t: TestContext, providers: unknown[] = []) {
   })) as any);
 }
 
-async function sendLocalMessage(message: string, age_range?: string) {
+async function sendLocalMessage(message: string, age_range?: string, trip_schedule?: unknown) {
   const result = await handler({
     requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
-    body: JSON.stringify({ conversation_id: 'local-test', message, age_range }),
+    body: JSON.stringify({ conversation_id: 'local-test', message, age_range, trip_schedule }),
   } as any) as { statusCode: number; body: string };
   assert.equal(result.statusCode, 200);
   return JSON.parse(result.body);
@@ -109,6 +109,70 @@ function mockStatefulConversation(t: TestContext, initial: Record<string, unknow
   }) as any);
   return () => trip as any;
 }
+
+test('confirmed addresses lead to date and time controls; selections persist independently of message text', async t => {
+  const saved = mockStatefulConversation(t, {
+    confirmed_pickup: '200 Ygnacio Valley Rd, Walnut Creek',
+    destination_verification: { status: 'pending', query: 'Walnut Creek Medical Center' },
+  });
+  let calls = 0;
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    calls++;
+    if (calls === 1) {
+      return { stopReason: 'end_turn', output: { message: { content: [{ text: 'What date would you like to travel? What time do you need to arrive?' }] } } };
+    }
+    assert.match(command.input.system[0].text, /AUTHORITATIVE TRAVEL DATE: 2026-12-18/);
+    if (calls === 2) {
+      assert.match(command.input.system[0].text, /"arrival":"09:45"/);
+      assert.doesNotMatch(command.input.system[0].text, /"pickup":"09:45"/);
+      return { stopReason: 'end_turn', output: { message: { content: [{ text: 'What pickup time would you like?' }] } } };
+    }
+    assert.match(command.input.system[0].text, /"pickup":"08:13","arrival":"09:45"/);
+    return { stopReason: 'end_turn', output: { message: { content: [{ text: 'Would you like a one-way trip?' }] } } };
+  }) as any);
+
+  const asked = await sendLocalMessage('Use 1425 S Main St, Walnut Creek as my destination.');
+  assert.deepEqual(asked.attachments.find((a: any) => a.type === 'trip_schedule')?.data, { date: true, time: 'arrival' });
+  const result = await handler({
+    requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+    body: JSON.stringify({ conversation_id: 'local-test', message: 'Travel date and arrival time selected',
+      trip_schedule: { date: '2026-12-18', time: '09:45', time_kind: 'arrival' } }),
+  } as any) as { statusCode: number; body: string };
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(JSON.parse(result.body).attachments.find((a: any) => a.type === 'trip_schedule')?.data, { date: false, time: 'pickup' });
+  await sendLocalMessage('My pickup time is 08:13.');
+  assert.equal(saved().travel_date.iso, '2026-12-18');
+  assert.equal(saved().trip_time.pickup, '08:13');
+  assert.equal(saved().trip_time.arrival, '09:45');
+});
+
+test('malformed schedule selections are rejected before using the database or model', async () => {
+  for (const trip_schedule of [null, {}, { date: '2026-02-30' }, { time: '24:00', time_kind: 'pickup' },
+    { time: '10:30' }, { date: '2026-12-18', time_kind: 'arrival' }]) {
+    const result = await handler({
+      requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+      body: JSON.stringify({ conversation_id: 'local-test', message: 'Schedule selection', trip_schedule }),
+    } as any) as { statusCode: number };
+    assert.equal(result.statusCode, 400);
+  }
+});
+
+test('a calendar-only answer preserves the typed arrival time and a return selection persists separately', async t => {
+  const saved = mockStatefulConversation(t);
+  const prompts: string[] = [];
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    prompts.push(command.input.system[0].text);
+    return { stopReason: 'end_turn', output: { message: { content: [{ text: 'What time would you like to return?' }] } } };
+  }) as any);
+  await sendLocalMessage('I need to arrive by 09:45.');
+  const result = await sendLocalMessage('Travel date selected', undefined, { date: '2026-12-18' });
+  assert.match(prompts[1], /"arrival":"09:45"/);
+  assert.deepEqual(result.attachments.find((item: any) => item.type === 'trip_schedule')?.data, { date: false, time: 'return' });
+  await sendLocalMessage('Return time selected', undefined, { time: '17:30', time_kind: 'return' });
+  assert.equal(saved().trip_time.arrival, '09:45');
+  assert.equal(saved().trip_time.return, '17:30');
+  assert.equal(saved().trip_time.pickup, undefined);
+});
 
 test('travel date, clarified time and typed refusal survive together across follow-up turns', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-18T20:00:00Z') });

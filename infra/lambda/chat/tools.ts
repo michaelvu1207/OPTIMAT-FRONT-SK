@@ -1,5 +1,5 @@
 import { clarifyTripTime, routePlanner } from './tripChoices.js';
-import type { TripTimeContext } from './trip-time.js';
+import { knownTripTime, type TripTimeContext } from './trip-time.js';
 import { isOneSeat, normalizeOneSeat, oneSeatTripPolicy } from './one-seat.js';
 import { resolveTravelDate, type TravelDateState } from './travel-date.js';
 /**
@@ -510,6 +510,9 @@ export async function executeFindProviders(
     return { success: false, error: requiredQuestion };
   }
   if (turn.travelDate?.error) return { success: false, error: turn.travelDate.error };
+  if (!turn.tripTime?.pickup && typeof params.departure_time === 'string' && knownTripTime(turn, params.departure_time) === 'arrival') {
+    return { success: false, error: 'What pickup time would you like?' };
+  }
   // A model cannot replace the server-resolved date with its own calculation.
   if (turn.travelDate?.iso) params = { ...params, travel_date: turn.travelDate.iso };
   const checkedDate = resolveTravelDate(params.travel_date);

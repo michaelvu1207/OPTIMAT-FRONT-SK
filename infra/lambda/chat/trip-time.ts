@@ -5,6 +5,7 @@ export interface TripTimeState {
   pending?: string;
   pickup?: string;
   arrival?: string;
+  return?: string;
 }
 export interface TripTimeContext { tripTime?: TripTimeState }
 
@@ -40,6 +41,12 @@ export function updateTripTime(turn: TripTimeContext, message: string, now = new
   const state: TripTimeState = changed ? { local_date: localDate, ...hints } : { ...previous, ...Object.fromEntries(Object.entries(hints).filter(([, value]) => value)) };
   turn.tripTime = state;
 
+  const returnTime = new RegExp(`^(?:my return time is|i (?:need|want) to return at)\\s+(${CLOCK})[.!]?$`, 'i').exec(message.trim())?.[1];
+  if (returnTime && clockKey(returnTime) !== null) {
+    state.return = returnTime.trim();
+    return;
+  }
+
   let meaning: 'pickup' | 'arrival' | undefined;
   let time: string | undefined;
   const pickup = new RegExp(`^(${CLOCK}) is my requested pickup time[.!]?$`, 'i').exec(message.trim()) ||
@@ -69,6 +76,6 @@ export function knownTripTime(turn: TripTimeContext, time: string): 'pickup' | '
 
 export function tripTimeFactsBlock(turn: TripTimeContext): string {
   const state = turn.tripTime;
-  const facts = { pickup: state?.pickup, arrival: state?.arrival };
+  const facts = { pickup: state?.pickup, arrival: state?.arrival, return: state?.return };
   return `Explicitly clarified times for the current trip: ${JSON.stringify(facts)}. Reuse these meanings without asking again. An arrival time does not supply a pickup time; ask for the desired pickup time if it is missing. Do not invent a travel-time buffer.`;
 }

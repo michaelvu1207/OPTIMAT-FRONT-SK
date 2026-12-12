@@ -6,6 +6,7 @@ import { ambiguousTripTime, clarifyTripTime, directionsHandoffMode, routePlanner
 import { updateTripTime, knownTripTime, tripTimeFactsBlock } from './trip-time.js';
 import { namedMunicipalPass } from './named-provider.js';
 import { dateFromMessage, invalidDateResponse, travelDateBlock } from './travel-date.js';
+import { parseScheduleSelection, schedulePrompt } from './trip-schedule.js';
 import { bookingGuidance, timelineProviderQuestion } from './booking-guidance.js';
 /**
  * Chat Lambda Function
@@ -108,6 +109,7 @@ Keep the conversation short and easy to follow, reflecting the focus-group feedb
 - First identify the rider's goal. Answer general questions and questions about a named provider without requiring a trip intake, age, disability status, or residence first. Ask for the provider name only if it is missing and cannot be resolved from the conversation.
 - For an actual trip search, collect only the missing pickup, destination, travel date, departure time, trip type, age range, and city of residence. Briefly explain why a sensitive detail is needed when first asking; do not repeat the full privacy notice on every turn.
 - Ask one short question at a time, or at most two closely related questions. Do not present a long intake checklist. Acknowledge a selection briefly and move to the next missing detail.
+- When asking about the schedule, use "What date would you like to travel?", "What pickup time would you like?", or "What time do you need to arrive?" as applicable. You may ask for date and pickup time together. Ask "What time would you like to return?" in its own turn, and ask eligibility questions separately from schedule questions.
 - Reuse information from this message, prior turns, selected addresses, age choices, and explicit yes/no answers. Do not ask the rider to type an address or age again after a selection. If a detail conflicts, clarify only that detail.
 - Ask whether a return trip is needed only when the trip type is unknown. For a one-way trip, omit return_time and never ask for a return time. For a round trip, ask for the return time only if it is missing. Do not invent one to complete a tool call.
 - Do not ask for the rider's name, phone number, email, separate home address, gate codes, driver instructions, payment details, or preferred booking style as part of service discovery. A pickup address and city of residence are sufficient for location matching; the pickup need not be the rider's home. If asked how to book, provide the provider's recorded contact details and instructions rather than collecting a reservation on its behalf.
@@ -341,7 +343,7 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Method not allowed', 405, req.origin);
   }
 
-  const body = req.body as { language?: unknown; conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown; rider_answers?: unknown; trip_locations?: unknown } | null;
+  const body = req.body as { language?: unknown; conversation_id?: string; message?: string; age_range?: unknown; yes_no_answer?: unknown; rider_answers?: unknown; trip_locations?: unknown; trip_schedule?: unknown } | null;
   if (!body?.conversation_id || !body?.message) {
     return errorResponse('Missing required fields: conversation_id and message', 400, req.origin);
   }
@@ -362,6 +364,11 @@ export const handler = createHandler(async (req) => {
       body.yes_no_answer !== undefined || body.age_range !== undefined)) {
     return errorResponse('Enter both a pickup location and a destination.', 400, req.origin);
   }
+  const schedule = parseScheduleSelection(body.trip_schedule);
+  if (body.trip_schedule !== undefined && (!schedule || locations !== undefined ||
+      body.rider_answers !== undefined || body.age_range !== undefined || body.yes_no_answer !== undefined)) {
+    return errorResponse('Select a valid travel date or time.', 400, req.origin);
+  }
   const googleMapsApiKey = 'aws-location';
 
   // Verify conversation exists
@@ -372,7 +379,7 @@ export const handler = createHandler(async (req) => {
     return errorResponse('Conversation not found', 404, req.origin);
   }
 
-  const freeText = !pickup && body.rider_answers === undefined && body.age_range === undefined && body.yes_no_answer === undefined;
+  const freeText = !pickup && !schedule && body.rider_answers === undefined && body.age_range === undefined && body.yes_no_answer === undefined;
   // UI-generated address confirmations must reach the existing guard byte-for-byte.
   const addressConfirmation = /^Use [\s\S]+ as my (?:pickup|destination)[.!]?$/i.test(originalMessage);
   if (language !== 'en' && freeText && !addressConfirmation) {
@@ -450,13 +457,23 @@ export const handler = createHandler(async (req) => {
     if (!answer) return errorResponse('Please choose an answer to a question in this conversation.', 400, req.origin);
     body.message = `Question: ${answer.question} Answer: ${YES_NO_OPTIONS.find(option => option.value === answer.answer)!.label}.`;
   }
-  if (body.yes_no_answer === undefined && body.rider_answers === undefined) {
+  if (schedule) {
+    if (schedule.date) {
+      const iso = schedule.date.iso!;
+      // Selecting a date alone does not change the rider's already stated times.
+      updateTripTime(turn, '');
+      turn.tripTime!.date_hint = iso;
+      turn.travelDate = schedule.date;
+    }
+    if (schedule.clockMessage) updateTripTime(turn, schedule.clockMessage);
+    body.message = [schedule.date ? `My travel date is ${schedule.date.iso}.` : '', schedule.clockMessage].filter(Boolean).join(' ');
+  } else if (body.yes_no_answer === undefined && body.rider_answers === undefined) {
     applyTypedBinaryAnswer(turn, body.message);
     updateTripTime(turn, body.message);
   }
-  const suppliedDate = body.rider_answers === undefined ? dateFromMessage(body.message) : null;
+  const suppliedDate = !schedule && body.rider_answers === undefined ? dateFromMessage(body.message) : null;
   if (suppliedDate) turn.travelDate = suppliedDate;
-  if (body.rider_answers === undefined) {
+  if (!schedule && body.rider_answers === undefined) {
     if (/\bfrom\b.+\bto\b/i.test(originalMessage)) turn.translatedDestination = undefined;
     applyUserDestination(turn, originalMessage);
     if (language !== 'en' && body.message !== originalMessage) {
@@ -511,7 +528,7 @@ export const handler = createHandler(async (req) => {
   // Save user message
   await query(
     `INSERT INTO ${TABLES.MESSAGES} (conversation_id, role, content) VALUES ($1, $2, $3)`,
-    [body.conversation_id, 'user', freeText ? originalMessage : body.message]
+    [body.conversation_id, 'user', freeText || schedule ? originalMessage : body.message]
   );
 
   // Collect attachments from tool calls
@@ -546,7 +563,7 @@ export const handler = createHandler(async (req) => {
   let providerRepairAttempted = false;
   let contextLimited = false;
   let searchedThisTurn = false;
-  const statedTime = recordedBookingResponse || dateClarification ? null : ambiguousTripTime(body.message);
+  const statedTime = recordedBookingResponse || dateClarification || schedule ? null : ambiguousTripTime(body.message);
   const ambiguousTime = statedTime && !knownTripTime(turn, statedTime) ? statedTime : null;
   if (ambiguousTime) {
     finalResponse = `Please choose whether ${ambiguousTime} is your pickup time or arrival time.`;
@@ -737,8 +754,13 @@ export const handler = createHandler(async (req) => {
       finalResponse = [...questions, 'Complete the questions below, then select Send answers.'].join(' ');
     }
   }
+  if (!contextLimited && !locationsPending && !hasTimeChoices && !turn.answerGroup &&
+      !responseAttachments.some(item => item.type === 'address_search')) {
+    const prompt = schedulePrompt(finalResponse, Boolean(dateClarification));
+    if (prompt) responseAttachments.push({ type: 'trip_schedule', data: prompt });
+  }
   finalResponse = await localizeReply(bedrockClient, BEDROCK_MODEL_ID, language, softenEligibilityClaims(finalResponse), responseAttachments);
-  await saveTurnContext(body.conversation_id, turn, Boolean(turn.answerGroup || body.rider_answers));
+  await saveTurnContext(body.conversation_id, turn, Boolean(schedule || turn.answerGroup || body.rider_answers));
 
   // Save assistant response
   if (finalResponse) {

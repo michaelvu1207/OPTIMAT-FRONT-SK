@@ -14,6 +14,7 @@ import {
   getRestHeaders,
   getApiBackend,
 } from './supabase';
+import type { TripScheduleSelection } from '../../infra/lambda/_shared/trip-schedule';
 
 // =============================================================================
 // Types
@@ -522,7 +523,7 @@ export async function deleteConversation(
 export async function sendChatMessage(
   conversationId: string,
   message: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; language?: import('../../infra/lambda/_shared/rider-language').RiderLanguage; ageRange?: string; riderAnswers?: { group_id: string; age?: string; residence?: string; binary: { question_id: string; answer: string }[] }; tripLocations?: { pickup: string; destination: string } } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; language?: import('../../infra/lambda/_shared/rider-language').RiderLanguage; ageRange?: string; riderAnswers?: { group_id: string; age?: string; residence?: string; binary: { question_id: string; answer: string }[] }; tripLocations?: { pickup: string; destination: string }; tripSchedule?: TripScheduleSelection } = {},
 ): Promise<{ data: ChatResponse | null; error: Error | null }> {
   const { data, error } = await fetchEdgeFunction<ChatResponse>('chat', {
     method: 'POST',
@@ -532,6 +533,7 @@ export async function sendChatMessage(
       ...(options.language ? { language: options.language } : {}),
       ...(options.riderAnswers ? { rider_answers: options.riderAnswers } : {}),
       ...(options.tripLocations ? { trip_locations: options.tripLocations } : {}),
+      ...(options.tripSchedule ? { trip_schedule: options.tripSchedule } : {}),
       ...(options.ageRange ? { age_range: options.ageRange } : {}),
     },
     timeoutMs: options.timeoutMs ?? 45000,

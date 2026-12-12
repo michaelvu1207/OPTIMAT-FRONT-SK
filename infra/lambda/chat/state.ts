@@ -113,7 +113,7 @@ export async function saveTurnContext(conversationId: string, turn: TurnContext,
       [
         conversationId,
         JSON.stringify({ translated_destination: turn.translatedDestination, rider_eligibility: turn.riderEligibility,
-          answer_group: turn.answerGroup, pickup_unconfirmed: turn.pickupUnconfirmed, confirmed_pickup: turn.confirmedPickup, ...(turn.travelDate ? { travel_date: turn.travelDate } : {}), ...(turn.binaryQuestions?.length ? { binary_questions: turn.binaryQuestions } : {}), ...(turn.destinationVerification ? { destination_verification: turn.destinationVerification } : {}), ...(turn.tripTime && (turn.tripTime.pending || turn.tripTime.pickup || turn.tripTime.arrival) ? { trip_time: turn.tripTime } : {}) }),
+          answer_group: turn.answerGroup, pickup_unconfirmed: turn.pickupUnconfirmed, confirmed_pickup: turn.confirmedPickup, ...(turn.travelDate ? { travel_date: turn.travelDate } : {}), ...(turn.binaryQuestions?.length ? { binary_questions: turn.binaryQuestions } : {}), ...(turn.destinationVerification ? { destination_verification: turn.destinationVerification } : {}), ...(turn.tripTime && (turn.tripTime.pending || turn.tripTime.pickup || turn.tripTime.arrival || turn.tripTime.return) ? { trip_time: turn.tripTime } : {}) }),
         turn.latestAssessment ? JSON.stringify(turn.latestAssessment) : null,
       ],
     );
