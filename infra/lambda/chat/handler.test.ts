@@ -146,6 +146,59 @@ test('confirmed addresses lead to date and time controls; selections persist ind
   assert.equal(saved().trip_time.arrival, '09:45');
 });
 
+test('Walnut Creek trip asks for a calendar after both confirmations despite repeated address lookups', async t => {
+  const pickup = 'Walnut Creek Medical Center, 1425 S Main St, Walnut Creek, CA 94596';
+  const destination = 'BART-Walnut Creek, 200 Ygnacio Valley Rd, Walnut Creek, CA 94596';
+  const saved = mockStatefulConversation(t);
+  let locationLookups = 0;
+  t.mock.method(GeoPlacesClient.prototype, 'send', (async (command: any) => {
+    locationLookups++;
+    const address = command.input.QueryText.includes('Medical Center') ? pickup : destination;
+    return { ResultItems: [{ Title: address.split(',')[0], Address: { Label: address },
+      Position: [-122.05, 37.9], PlaceType: 'PointOfInterest' }] };
+  }) as any);
+  const dateQuestion = 'What date would you like to travel?';
+  const dateReply = { stopReason: 'end_turn', output: { message: { content: [{ text: dateQuestion }] } } };
+  let assistantTurns = 0;
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    switch (++assistantTurns) {
+      case 2:
+        return { stopReason: 'tool_use', output: { message: { content: [
+          { toolUse: { toolUseId: 'check-pickup', name: 'search_addresses_from_user_query', input: { role: 'pickup', user_query: pickup } } },
+          { toolUse: { toolUseId: 'check-destination', name: 'search_addresses_from_user_query', input: { role: 'destination', user_query: destination } } },
+          { toolUse: { toolUseId: 'verify-destination', name: 'verify_destination_address', input: { user_query: destination } } },
+        ] } } };
+      case 3: {
+        const results = command.input.messages.at(-1).content;
+        assert.equal(results.length, 3);
+        for (const result of results) assert.match(result.toolResult.content[0].text, /has confirmed both addresses/);
+        return dateReply;
+      }
+      default: return dateReply;
+    }
+  }) as any);
+
+  const started = await handler({
+    requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+    body: JSON.stringify({ conversation_id: 'local-test', message: 'Find accessible transportation',
+      trip_locations: { pickup, destination } }),
+  } as any) as { statusCode: number; body: string };
+  assert.equal(started.statusCode, 200);
+  assert.deepEqual(JSON.parse(started.body).attachments.map((item: any) => item.data.role), ['pickup', 'destination']);
+
+  const afterPickup = await sendLocalMessage(`Use ${pickup} as my pickup.`);
+  assert.match(afterPickup.message, /confirm your destination/i);
+  assert.equal(afterPickup.attachments.some((item: any) => item.type === 'trip_schedule'), false);
+
+  const afterDestination = await sendLocalMessage(`Use ${destination} as my destination.`);
+  assert.equal(afterDestination.message, dateQuestion);
+  assert.deepEqual(afterDestination.attachments, [{ type: 'trip_schedule', data: { date: true } }]);
+  assert.equal(locationLookups, 2);
+  assert.equal(saved().confirmed_pickup, pickup);
+  assert.equal(saved().destination_verification.status, 'user_provided');
+  assert.equal(saved().destination_verification.address, destination);
+});
+
 test('malformed schedule selections are rejected before using the database or model', async () => {
   for (const trip_schedule of [null, {}, { date: '2026-02-30' }, { time: '24:00', time_kind: 'pickup' },
     { time: '10:30' }, { date: '2026-12-18', time_kind: 'arrival' }]) {

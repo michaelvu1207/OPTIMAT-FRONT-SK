@@ -473,9 +473,10 @@ export const handler = createHandler(async (req) => {
   }
   const suppliedDate = !schedule && body.rider_answers === undefined ? dateFromMessage(body.message) : null;
   if (suppliedDate) turn.travelDate = suppliedDate;
+  let confirmedTripLocations: { pickup: string; destination: string } | undefined;
   if (!schedule && body.rider_answers === undefined) {
     if (/\bfrom\b.+\bto\b/i.test(originalMessage)) turn.translatedDestination = undefined;
-    applyUserDestination(turn, originalMessage);
+    let confirmedRole = applyUserDestination(turn, originalMessage);
     if (language !== 'en' && body.message !== originalMessage) {
       // A new route invalidates old confirmations. A translation is never itself consent.
       if (/\bfrom\b.+\bto\b/i.test(body.message)) {
@@ -487,8 +488,15 @@ export const handler = createHandler(async (req) => {
       } else {
         // Accept typed confirmations only for a literal address the rider actually supplied.
         const confirmation = /^Use (.+) as my (?:pickup|destination)[.!]?$/i.exec(body.message);
-        if (confirmation && originalMessage.includes(confirmation[1])) applyUserDestination(turn, body.message);
+        if (confirmation && originalMessage.includes(confirmation[1])) {
+          confirmedRole = applyUserDestination(turn, body.message) || confirmedRole;
+        }
       }
+    }
+    const destination = turn.destinationVerification;
+    if (confirmedRole && !turn.pickupUnconfirmed && turn.confirmedPickup &&
+        destination?.status === 'user_provided' && destination.address) {
+      confirmedTripLocations = { pickup: turn.confirmedPickup, destination: destination.address };
     }
   }
   const selectedAgeRange = getAgeRange(body.age_range)?.id || ageRangeFromMessage(body.message);
@@ -622,11 +630,17 @@ export const handler = createHandler(async (req) => {
         if (toolUse.name === 'find_providers' || toolUse.name === 'assess_eligibility') searchedThisTurn = true;
         console.log(`Executing tool: ${toolUse.name}`, toolUse.input);
 
-        const result: ToolResult = await executeTool(toolUse.name, toolUse.input, googleMapsApiKey, turn);
+        // A turn that only confirms the final location cannot start a new address search.
+        // Reuse the rider's selections so a model retry cannot reopen address confirmation.
+        const repeatedAddressLookup = confirmedTripLocations &&
+          ['search_addresses_from_user_query', 'verify_destination_address'].includes(toolUse.name);
+        const result: ToolResult = repeatedAddressLookup
+          ? { success: true, data: { ...confirmedTripLocations, message: 'The rider has confirmed both addresses. Ask for any remaining trip details.' } }
+          : await executeTool(toolUse.name, toolUse.input, googleMapsApiKey, turn);
         await storeToolCall(body.conversation_id, toolUse.name, toolUse.input, result);
 
         // Build attachment
-        if (result.success && result.data) {
+        if (result.success && result.data && !repeatedAddressLookup) {
           const typeMap: Record<string, string> = {
             find_providers: 'provider_search',
             assess_eligibility: 'provider_search',

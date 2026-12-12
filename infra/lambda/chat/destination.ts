@@ -234,7 +234,7 @@ export function sameConfirmedAddress(confirmed: string, candidate: string): bool
   return !city || normalized(candidate).includes(normalized(city));
 }
 
-export function applyUserDestination(context: LocationContext, message: string): void {
+export function applyUserDestination(context: LocationContext, message: string): 'pickup' | 'destination' | undefined {
   // An explicit rider-provided destination can resolve a prior uncertainty.
   // It is never labeled as official verification.
   if (/\bfrom\b.+\bto\b/i.test(message)) {
@@ -246,9 +246,12 @@ export function applyUserDestination(context: LocationContext, message: string):
   if (pickup && (context.pickupUnconfirmed || context.confirmedPickup) && /\b\d+[A-Za-z]?\s+\S+/.test(pickup[1])) {
     context.pickupUnconfirmed = false;
     context.confirmedPickup = pickup[1];
+    return 'pickup';
   }
   const selection = message.match(/^Use ([\s\S]+?) as my destination[.!]?$/i);
   if (selection && /\b\d+[A-Za-z]?\s+\S+/.test(selection[1])) {
     context.destinationVerification = { status: 'user_provided', query: selection[1], address: selection[1] };
+    return 'destination';
   }
+  return undefined;
 }
