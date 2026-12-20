@@ -91,6 +91,7 @@ interface Provider {
   eligibility_requirements?: unknown;
   service_hours?: unknown;
   service_zone?: unknown;
+  service_area_notes?: string | null;
   is_operating?: boolean | null;
   [key: string]: unknown;
 }
@@ -571,7 +572,7 @@ export async function executeFindProviders(
 
     const riderEligibility = turn.riderEligibility;
 
-    const candidates = filtered.map(({ service_zone, ...rest }) => ({
+    const candidates = filtered.map(({ service_zone, service_area_notes, ...rest }) => ({
       ...rest,
       eligibility_requirement: rest.eligibility_reqs || rest.eligibility_requirements || 'None stated',
       service_hours_known: hasKnownServiceHours(rest as Provider),

@@ -420,15 +420,6 @@
                 </div>
               </div>
 
-              {#if selectedProvider.service_area_notes}
-                <div>
-                  <div class="text-xs font-medium text-muted-foreground mb-1">Service area notes</div>
-                  <div class="text-sm text-foreground whitespace-pre-wrap bg-muted/50 rounded p-2">
-                    {selectedProvider.service_area_notes}
-                  </div>
-                </div>
-              {/if}
-
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <div class="text-xs font-medium text-muted-foreground mb-1">Round trip booking</div>

@@ -2,6 +2,7 @@ import { test, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { getPool } from '../_shared/db.js';
+import { GeoPlacesClient } from '@aws-sdk/client-geo-places';
 import { parseRequest } from '../_shared/adapter.js';
 import { requireProviderAccess } from '../_shared/portal-auth.js';
 import { hashPassword, verifyPassword, validPassword, hashToken } from '../_shared/portal-password.js';
@@ -26,6 +27,41 @@ async function database(fn: (sql: string, args: unknown[]) => unknown[]) {
   return calls;
 }
 afterEach(() => mock.restoreAll());
+
+test('public provider responses omit import notes even in search rows and GeoJSON properties', async () => {
+  const note = 'Imported from /Users/example/Downloads/boundary.geojson';
+  const geometry = { type: 'Polygon', coordinates: [[[-123, 37], [-121, 37], [-121, 39], [-123, 39], [-123, 37]]] };
+  const feature = { type: 'Feature', properties: { provider_name: 'Example', service_area_notes: note }, geometry };
+  const zone = { type: 'FeatureCollection', features: [feature] };
+  const row = { provider_id: 2029, provider_name: 'Example', provider_type: 'ADA Paratransit',
+    service_area_cities: ['Concord'], service_area_source: 'custom_geojson', service_area_notes: note, service_zone: zone };
+  mock.method(GeoPlacesClient.prototype, 'send', async () => ({ ResultItems: [{ Title: 'Concord', Position: [-122, 38] }] }));
+  let fallback = false;
+  const calls = await database(sql => {
+    if (fallback && sql.includes('search_providers')) throw Object.assign(new Error('missing RPC'), { code: '42883' });
+    return sql.includes('get_providers_geojson') ? [{ geojson: zone }] : [row];
+  });
+  async function read(path: string, body?: object) {
+    const [url, rawQueryString = ''] = path.split('?');
+    const response = await providersHandler({ ...event(url, body ? 'POST' : 'GET', body, false), rawQueryString });
+    assert.ok(typeof response === 'object' && typeof response.body === 'string');
+    assert.equal(response.statusCode, 200, path);
+    assert.doesNotMatch(response.body, /service_area_notes|boundary\.geojson/, path);
+    return JSON.parse(response.body);
+  }
+  const list = await read('/providers');
+  assert.deepEqual(list.data[0].service_area_cities, ['Concord']);
+  assert.equal((await read('/providers/2029')).service_area_source, 'custom_geojson');
+  assert.equal((await read('/providers/search?q=Example'))[0].provider_name, 'Example');
+  fallback = true;
+  assert.equal((await read('/providers/search?q=Example'))[0].provider_name, 'Example');
+  assert.deepEqual((await read('/providers/map')).features[0].geometry, geometry);
+  assert.deepEqual((await read('/providers/2029/service-zone')).raw_data.features[0].geometry, geometry);
+  assert.equal((await read('/providers/filter', { source_address: 'Concord', destination_address: 'Concord' })).data.length, 1);
+  assert.ok(calls.every(sql => sql.startsWith('SELECT') && !sql.includes('service_area_notes')));
+  assert.equal(row.service_area_notes, note);
+  assert.equal(feature.properties.service_area_notes, note);
+});
 
 test('salted passwords verify correctly, reject wrong passwords and enforce limits', async () => {
   const first = await hashPassword('Test1234');
@@ -135,7 +171,35 @@ test('changing own password validates current password and revokes every session
   assert.equal(calls.some(sql => sql === 'DELETE FROM optimat.portal_sessions WHERE account_id = $1'), true);
   assert.equal(calls.at(-1), 'COMMIT');
 });
-test('provider profile preserves text eligibility and saves all visible fields', async () => {
+test('only a super administrator can read import notes, separately from provider lists', async () => {
+  const path = '/portal-auth/providers/2029/service-area-notes';
+  const note = 'Imported from /Users/example/Downloads/private.geojson';
+  let actor: typeof provider | null = null;
+  const calls = await database((sql, args) => {
+    if (sql.includes('portal_sessions')) return actor ? [actor] : [];
+    if (sql.includes('SELECT p.*')) return [{ provider_id: 2029, service_area_notes: note }];
+    assert.match(sql, /SELECT service_area_notes AS notes/);
+    return args[0] === 2029 ? [{ notes: note }] : [];
+  });
+  assert.equal((await handler(event(path)) as any).statusCode, 401);
+  actor = provider;
+  assert.equal((await handler(event(path)) as any).statusCode, 403);
+  assert.ok(calls.every(sql => sql.includes('portal_sessions')));
+  for (const account of [provider, admin]) {
+    actor = account;
+    const list = await handler(event('/portal-auth/providers')) as any;
+    assert.equal(list.statusCode, 200);
+    assert.doesNotMatch(list.body, /service_area_notes|private\.geojson/);
+  }
+  actor = admin;
+  const response = await handler(event(path)) as any;
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['Cache-Control'], 'no-store');
+  assert.deepEqual(JSON.parse(response.body), { notes: note });
+  assert.equal((await handler(event('/portal-auth/providers/999/service-area-notes')) as any).statusCode, 404);
+  assert.ok(calls.every(sql => sql.startsWith('SELECT')));
+});
+test('provider profile preserves text eligibility and ignores internal notes in older clients', async () => {
   let updateSQL = ''; let values: unknown[] = [];
   await database((sql, args) => {
     if (sql.includes('FROM optimat.portal_sessions')) return [provider];
@@ -145,6 +209,7 @@ test('provider profile preserves text eligibility and saves all visible fields',
   });
   const result = await providersHandler(event('/providers/2006', 'PUT', { eligibility_reqs: 'Adults with disabilities', planning_type: 'Advance', provider_org: 'Agency', provider_software: 'Dispatch', service_hours: { monday: '9–5' }, service_area_cities: ['Concord'], service_area_source: 'manual', service_area_notes: 'Reviewed' })) as any;
   assert.equal(result.statusCode, 200);
-  for (const field of ['eligibility_reqs', 'planning_type', 'provider_org', 'provider_software', 'service_hours', 'service_area_cities', 'service_area_source', 'service_area_notes']) assert.ok(updateSQL.includes(field));
+  for (const field of ['eligibility_reqs', 'planning_type', 'provider_org', 'provider_software', 'service_hours', 'service_area_cities', 'service_area_source']) assert.ok(updateSQL.includes(field));
+  assert.ok(!updateSQL.includes('service_area_notes') && !values.includes('Reviewed'));
   assert.ok(values.includes(JSON.stringify('Adults with disabilities')));
 });

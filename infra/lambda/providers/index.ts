@@ -43,7 +43,6 @@ interface ProviderUpdate {
   service_hours?: unknown;
   service_area_cities?: string[] | null;
   service_area_source?: string;
-  service_area_notes?: string;
   provider_name?: string;
   provider_type?: string;
   routing_type?: string;
@@ -123,7 +122,6 @@ const PROVIDER_SELECT_FIELDS = `
   service_zone,
   service_area_cities,
   service_area_source,
-  service_area_notes,
   provider_software,
   website,
   provider_org,
@@ -580,7 +578,6 @@ async function updateProvider(providerId: string, updateData: ProviderUpdate, or
       service_hours: { column: 'service_hours', isJsonb: false },
       service_area_cities: { column: 'service_area_cities', isJsonb: false },
       service_area_source: { column: 'service_area_source', isJsonb: false },
-      service_area_notes: { column: 'service_area_notes', isJsonb: false },
       provider_name: { column: 'provider_name', isJsonb: false },
       provider_type: { column: 'provider_type', isJsonb: false },
       routing_type: { column: 'routing_type', isJsonb: false },

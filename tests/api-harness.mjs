@@ -212,6 +212,7 @@ async function testProviders(target) {
     error: providerCount === 29 ? null : 'expected 29 providers from Updated providers import',
   });
   recordCustom('providers', 'GET /providers does not expose contacts', !hasOwnDeep(providerList, 'contacts'), { elapsed: 0 });
+  recordCustom('providers', 'GET /providers omits internal service area notes', !hasOwnDeep(providerList, 'service_area_notes'), { elapsed: 0 });
 
   // Validate provider shape
   if (providerCount > 0) {
@@ -221,7 +222,6 @@ async function testProviders(target) {
     const hasServiceMetadata = [
       'service_area_cities',
       'service_area_source',
-      'service_area_notes',
       'provider_software',
     ].every((field) => Object.prototype.hasOwnProperty.call(p, field));
     recordCustom('providers', 'provider includes service-area metadata fields', hasServiceMetadata, { elapsed: 0 });

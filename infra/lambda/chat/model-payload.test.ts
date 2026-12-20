@@ -57,7 +57,7 @@ test('search and assessment keep geometry for the application but exclude it fro
 });
 
 test('provider details, nested results and failures use the same model boundary', () => {
-  const provider = { provider_name: 'Example', service_area_geojson: { coordinates: [1, 2] } };
+  const provider = { provider_name: 'Example', service_area_geojson: { coordinates: [1, 2] }, service_area_notes: 'Internal source' };
   assert.deepEqual(JSON.parse(serializeToolResultForModel(provider)), { provider_name: 'Example' });
   assert.deepEqual(JSON.parse(serializeToolResultForModel([provider])), [{ provider_name: 'Example' }]);
   assert.deepEqual(JSON.parse(serializeToolResultForModel({ nested: { data: [provider] } })), {

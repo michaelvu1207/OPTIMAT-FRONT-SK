@@ -8,7 +8,7 @@
   import { Textarea } from '$lib/components/ui/textarea';
   import { getProvider, updateProvider, type Provider, type ProviderUpdate } from '$lib/api';
   import providerSession, { setProvider } from '$lib/stores/providerSession';
-  import { logout as logoutAccount } from '$lib/stores/portalAccount';
+  import { logout as logoutAccount, portalAccount, portalRequest } from '$lib/stores/portalAccount';
   import mockDataEnabled from '$lib/stores/mockData';
   import { providerPortalNavItems } from '$lib/providerPortalNav';
   import BookingEditor from '$lib/components/providers/BookingEditor.svelte';
@@ -124,7 +124,6 @@
       service_zone: cloneValue(input.service_zone ?? null),
       service_area_cities: cloneValue(input.service_area_cities ?? []),
       service_area_source: input.service_area_source || '',
-      service_area_notes: input.service_area_notes || '',
       provider_software: input.provider_software || '',
       website: input.website || '',
       provider_org: input.provider_org || '',
@@ -480,11 +479,6 @@
                   </div>
 
                   <div>
-                    <label class="block text-sm font-medium text-slate-700 mb-2" for="service-area-notes">Service area notes</label>
-                    <Textarea id="service-area-notes" bind:value={form.service_area_notes} rows={3} />
-                  </div>
-
-                  <div>
                     <div class="block text-sm font-medium text-slate-700 mb-2">Service zone GeoJSON</div>
                     <ServiceZoneEditor bind:value={form.service_zone} />
                   </div>
@@ -573,11 +567,17 @@
                   </div>
                 </div>
 
-                {#if provider.service_area_notes}
+                {#if $portalAccount?.role === 'super_admin' && provider.provider_id}
                   <div>
-                    <div class="block text-sm font-medium text-slate-700 mb-2">Service area notes</div>
-                    <div class="text-slate-900 bg-slate-50 rounded-md px-3 py-2 text-sm whitespace-pre-wrap">
-                      {provider.service_area_notes}
+                    <div class="text-sm font-medium text-slate-700 mb-2">Service area notes (admin only)</div>
+                    <div class="bg-slate-50 rounded-md px-3 py-2 text-sm break-words">
+                      {#await portalRequest(`providers/${provider.provider_id}/service-area-notes`)}
+                        Loading import notes…
+                      {:then result}
+                        <span class="whitespace-pre-wrap">{result.notes || 'No import notes recorded.'}</span>
+                      {:catch}
+                        Unable to load import notes.
+                      {/await}
                     </div>
                   </div>
                 {/if}

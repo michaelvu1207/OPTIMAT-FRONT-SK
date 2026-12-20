@@ -67,6 +67,15 @@ async function route(req: ParsedRequest) {
     return jsonResponse(rows.map(normalizeProvider));
   }
   if (account.role !== 'super_admin') return fail('Super administrator access required.', 403);
+  // Read import provenance only for the selected provider, never with the public profile.
+  const notesPath = /^providers\/([1-9]\d*)\/service-area-notes$/.exec(path);
+  if (req.method === 'GET' && notesPath) {
+    const providerId = Number(notesPath[1]);
+    if (providerId > 2147483647) return fail('Invalid provider ID.');
+    const row = await queryOne('SELECT service_area_notes AS notes FROM optimat.providers WHERE provider_id = $1', [providerId]);
+    if (!row) return fail('Provider not found.', 404);
+    return jsonResponse({ notes: row.notes }, 200, req.origin);
+  }
   if (req.method === 'GET' && path === 'accounts') {
     return jsonResponse(await queryRows(`SELECT ${safeColumns}, COALESCE((SELECT json_agg(provider_id ORDER BY provider_id)
       FROM optimat.portal_account_providers WHERE account_id = a.id), '[]'::json) AS provider_ids FROM optimat.portal_accounts a ORDER BY username`));

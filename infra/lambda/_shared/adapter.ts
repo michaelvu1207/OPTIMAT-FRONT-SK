@@ -89,7 +89,9 @@ export function jsonResponse(data: unknown, status = 200, origin?: string | null
       ...getCorsHeaders(origin),
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(data),
+    // Full-row RPCs, GeoJSON properties and saved chat attachments can contain
+    // internal import paths. Omit this key at any depth without mutating records.
+    body: JSON.stringify(data, (key, value) => key === 'service_area_notes' ? undefined : value),
   };
 }
 

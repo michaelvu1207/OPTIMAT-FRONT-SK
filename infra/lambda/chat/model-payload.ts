@@ -1,4 +1,4 @@
-const MAP_FIELDS = new Set(['service_zone', 'service_area_geojson', 'service_zone_geojson', 'raw_data']);
+const MAP_FIELDS = new Set(['service_zone', 'service_area_geojson', 'service_zone_geojson', 'service_area_notes', 'raw_data']);
 const GEO_TYPES = new Set(['FeatureCollection', 'Feature', 'GeometryCollection', 'Polygon', 'MultiPolygon', 'LineString', 'MultiLineString', 'Point', 'MultiPoint']);
 export const MAX_MODEL_REQUEST_BYTES = 160_000;
 const MAX_TOOL_RESULT_BYTES = 60_000;

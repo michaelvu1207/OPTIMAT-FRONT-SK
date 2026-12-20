@@ -52,7 +52,6 @@ export interface EligibilityRequirement {
 export interface ProviderServiceAreaSummary {
   service_area_cities?: string[] | null;
   service_area_source?: string | null;
-  service_area_notes?: string | null;
   service_zone?: unknown;
   has_service_zone?: boolean;
 }

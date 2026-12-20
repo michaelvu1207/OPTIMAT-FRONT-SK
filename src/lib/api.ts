@@ -45,7 +45,6 @@ export interface Provider {
   service_zone?: string | object;
   service_area_cities?: string[];
   service_area_source?: string;
-  service_area_notes?: string;
   provider_software?: string | null;
   has_service_zone?: boolean;
   service_hours?: string | object;

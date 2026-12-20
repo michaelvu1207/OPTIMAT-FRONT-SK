@@ -737,7 +737,6 @@
       'fare',
       'service_area_cities',
       'service_area_source',
-      'service_area_notes',
       'provider_software',
       'round_trip_booking',
       'investigated'
