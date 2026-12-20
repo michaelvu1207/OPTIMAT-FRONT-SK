@@ -207,6 +207,10 @@
         service_hours: parseJsonish('Service hours', serviceHoursRaw),
       };
 
+      // A display-only spelling correction must not be saved with unrelated edits.
+      if (!isFixedRouteProvider(form.provider_type) && form.eligibility_reqs === stringifyEligibility(provider.eligibility_reqs)) {
+        delete payload.eligibility_reqs;
+      }
       const { data, error } = await updateProvider(id, payload);
       if (error) throw error;
       if (!data) throw new Error('No provider was returned after saving.');

@@ -11,6 +11,7 @@
 
 import pg from 'pg';
 import { getSecret } from './secrets.js';
+import { correctEligibilitySpelling } from './provider-spelling.js';
 
 const { Pool } = pg;
 
@@ -145,7 +146,7 @@ export async function queryOneOrFail<T extends pg.QueryResultRow = any>(
  * Mirrors the behavior of the Supabase Edge Function's normalizeProvider().
  */
 export function normalizeProvider(record: Record<string, unknown>): Record<string, unknown> {
-  const normalized: Record<string, unknown> = { ...record };
+  const normalized: Record<string, unknown> = { ...correctEligibilitySpelling(record) };
 
   // Provider contacts are administrative data and must never be emitted by the
   // public API, even when an internal query selected the full row.

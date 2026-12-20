@@ -11,6 +11,7 @@ import { eligibilityField, registerQuestion, YES_NO_OPTIONS, type BinaryQuestion
 import { explicitlyRequestedWebSearch, destinationAddressAllowed, sameConfirmedAddress, buildAddressQuery, needsDepartmentVerification, selectablePlace, verifyDestination, type AddressSearchInput, type LocationContext } from './destination.js';
 import { riderProviderDetails } from './provider-details.js';
 import { queryRows, TABLES } from '../_shared/db.js';
+import { correctEligibilitySpelling } from '../_shared/provider-spelling.js';
 import { getApiKeys } from '../_shared/secrets.js';
 import { geocodePlace, searchPlaces } from '../_shared/location.js';
 import { AGE_RANGES, AGE_RANGE_QUESTION, ageBounds, ageChoiceData, mergeAgeFacts, providerAgeCheck, type AgeRangeId } from './age.js';
@@ -528,7 +529,8 @@ export async function executeFindProviders(
 
     const providers = (await queryRows(`SELECT * FROM ${TABLES.PROVIDERS}`))
       .filter((provider) => isPubliclyAvailableProvider(provider as Provider))
-      .filter((provider) => isDirectRideProvider(provider as Provider));
+      .filter((provider) => isDirectRideProvider(provider as Provider))
+      .map(correctEligibilitySpelling);
 
     const regional = regionalTripProviders(providers as Provider[], sourceLocation, destLocation);
     const matching: Provider[] = [];
@@ -657,7 +659,9 @@ async function executeGetProviderInfo(params: GetProviderInfoParams): Promise<To
     const providers = (await queryRows(
       `SELECT * FROM ${TABLES.PROVIDERS} WHERE provider_name ILIKE $1 LIMIT 5`,
       [isOneSeat({ provider_name: params.provider_name }) ? '%One%Seat%' : `%${params.provider_name}%`]
-    )).filter((provider) => isPubliclyAvailableProvider(provider as Provider)).map(normalizeOneSeat);
+    )).filter((provider) => isPubliclyAvailableProvider(provider as Provider))
+      .map(correctEligibilitySpelling)
+      .map(normalizeOneSeat);
     if (!providers.length) {
       return {
         success: false,

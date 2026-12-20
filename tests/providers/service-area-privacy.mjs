@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 const base = new URL(process.argv[2] || 'http://127.0.0.1:43111/');
 const provider = {
   provider_id: 2029, provider_name: 'TDT ADA Paratransit', provider_type: 'ADA Paratransit',
+  eligibility_reqs: 'A professional must complete the form.',
   service_area_cities: ['Antioch', 'Pittsburg'], service_area_source: 'custom_geojson',
   service_area_notes: 'Imported from /Users/example/Downloads/private-boundary.geojson',
 };
@@ -52,7 +53,13 @@ try {
   await save.click();
   await page.getByRole('button', { name: 'Edit profile', exact: true }).waitFor();
   assert.ok(saved && !Object.hasOwn(saved, 'service_area_notes'));
+  assert.ok(!Object.hasOwn(saved, 'eligibility_reqs'), 'do not write display corrections back');
   assert.deepEqual(saved.service_area_cities, provider.service_area_cities);
+  await page.getByRole('button', { name: 'Edit profile', exact: true }).click();
+  await page.getByPlaceholder('Plain English eligibility and proof/application requirements from the provider row').fill('Revised requirements.');
+  await save.click();
+  await page.getByRole('button', { name: 'Edit profile', exact: true }).waitFor();
+  assert.equal(saved.eligibility_reqs, 'Revised requirements.');
   assert.equal(notesRequests, 0);
   const switchRole = role => page.evaluate(async role => {
     const { portalAccount } = await import('/src/lib/stores/portalAccount.ts');
