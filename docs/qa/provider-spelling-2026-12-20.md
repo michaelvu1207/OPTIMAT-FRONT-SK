@@ -1,6 +1,6 @@
 # Provider eligibility spelling
 
-Local only. No database writes, provider imports or deployments.
+Released d4ae0d5 on December 20, 2026. No database writes or provider imports.
 
 Public provider reads and both chat lookup paths correct six misspellings in
 the eligibility text for 2029, 4021, 3014, 2007 and 2030. The portal omits
@@ -18,9 +18,18 @@ Explicit edits still work. Rules, prices and stored text are unchanged.
   The isolated server initially lacked its dependency path and mock API
   configuration. Both tests passed with those test settings supplied.
 
+## Production verification
+
+- Amplify master job 136 succeeded. Verified the portal save guard in the
+  published bundle before updating providers and chat with revision checks.
+  Both functions are active with the expected package hashes.
+- All 31 public records matched the pre-release data after applying only the
+  six expected word changes. Checked five detail records, four searches and
+  all six corrections in the live Service Map. The map lists 30 records.
+
 ## Limits
 
 No live writes, production model calls, screen reader or physical device tests.
 Existing conversations and SQL text filters still use the original text.
-Release the portal first and refresh older sessions before releasing providers
-and chat. Older clients may send the full profile on unrelated saves.
+Older portal sessions should refresh before editing. Older clients may
+send the full profile on unrelated saves.
