@@ -213,3 +213,15 @@ test('provider profile preserves text eligibility and ignores internal notes in 
   assert.ok(!updateSQL.includes('service_area_notes') && !values.includes('Reviewed'));
   assert.ok(values.includes(JSON.stringify('Adults with disabilities')));
 });
+
+test('super administrators retain Richmond Moves while the public directory omits it', async () => {
+  const row = { provider_id: 5029, provider_name: 'Richmond Moves' };
+  const calls = await database(sql => sql.includes('portal_sessions') ? [admin] : [row]);
+  const portal = await handler(event('/portal-auth/providers')) as any;
+  const publicList = await providersHandler(event('/providers', 'GET', undefined, false)) as any;
+  assert.equal(portal.statusCode, 200);
+  assert.equal(publicList.statusCode, 200);
+  assert.equal(JSON.parse(portal.body)[0].provider_name, row.provider_name);
+  assert.deepEqual(JSON.parse(publicList.body).data, []);
+  assert.ok(calls.every(sql => sql.trimStart().startsWith('SELECT')));
+});

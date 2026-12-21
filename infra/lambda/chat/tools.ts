@@ -11,6 +11,7 @@ import { eligibilityField, registerQuestion, YES_NO_OPTIONS, type BinaryQuestion
 import { explicitlyRequestedWebSearch, destinationAddressAllowed, sameConfirmedAddress, buildAddressQuery, needsDepartmentVerification, selectablePlace, verifyDestination, type AddressSearchInput, type LocationContext } from './destination.js';
 import { riderProviderDetails } from './provider-details.js';
 import { queryRows, TABLES } from '../_shared/db.js';
+import { isPubliclyAvailableProvider, mentionsExcludedService } from '../_shared/provider-visibility.js';
 import { correctEligibilitySpelling } from '../_shared/provider-spelling.js';
 import { getApiKeys } from '../_shared/secrets.js';
 import { geocodePlace, searchPlaces } from '../_shared/location.js';
@@ -430,10 +431,6 @@ async function getTransitDirections(origin: string, destination: string, _apiKey
   };
 }
 
-function isPubliclyAvailableProvider(provider: Provider): boolean {
-  return provider.is_operating !== false;
-}
-
 export function regionalTripProviders<T extends Provider>(providers: T[], source: GeocodedLocation, destination: GeocodedLocation) {
   const covers = (provider: T, end: 'origin' | 'destination') => {
     let zone = provider.service_zone;
@@ -528,7 +525,7 @@ export async function executeFindProviders(
     if (!destLocation) return { success: false, error: `Could not geocode destination: ${params.destination_address}` };
 
     const providers = (await queryRows(`SELECT * FROM ${TABLES.PROVIDERS}`))
-      .filter((provider) => isPubliclyAvailableProvider(provider as Provider))
+      .filter(isPubliclyAvailableProvider)
       .filter((provider) => isDirectRideProvider(provider as Provider))
       .map(correctEligibilitySpelling);
 
@@ -659,7 +656,7 @@ async function executeGetProviderInfo(params: GetProviderInfoParams): Promise<To
     const providers = (await queryRows(
       `SELECT * FROM ${TABLES.PROVIDERS} WHERE provider_name ILIKE $1 LIMIT 5`,
       [isOneSeat({ provider_name: params.provider_name }) ? '%One%Seat%' : `%${params.provider_name}%`]
-    )).filter((provider) => isPubliclyAvailableProvider(provider as Provider))
+    )).filter(isPubliclyAvailableProvider)
       .map(correctEligibilitySpelling)
       .map(normalizeOneSeat);
     if (!providers.length) {
@@ -679,6 +676,9 @@ async function executeGetProviderInfo(params: GetProviderInfoParams): Promise<To
 }
 
 async function executeGeneralProviderQuestion(params: GeneralProviderQuestionParams, turn: TurnContext): Promise<ToolResult> {
+  if (mentionsExcludedService(params.question)) {
+    return { success: false, error: 'This service is outside the OPTIMAT directory. Offer to find other options.' };
+  }
   if (!explicitlyRequestedWebSearch(turn) || turn.webSearchUsed) return { success: false, error: 'Use recorded provider information first. External web search is only available when the rider explicitly requests an online or official-source lookup, at most once per turn.' };
   try {
     const keys = await getApiKeys();
@@ -707,15 +707,15 @@ async function executeGeneralProviderQuestion(params: GeneralProviderQuestionPar
       answer?: string;
       results?: Array<{ title?: string; url?: string; content?: string }>;
     };
+    const answer = result.answer || '';
+    const sources = (result.results || [])
+      .filter(r => !mentionsExcludedService([r.title, r.url, r.content].join(' ')))
+      .slice(0, 5).map(r => ({
+        title: r.title || '', url: r.url || '', content: (r.content || '').slice(0, 500),
+      }));
     return {
       success: true,
-      data: {
-        query: params.question,
-        answer: result.answer || '',
-        sources: (result.results || []).slice(0, 5).map((r: any) => ({
-          title: r.title || '', url: r.url || '', content: (r.content || '').slice(0, 500),
-        })),
-      },
+      data: { query: params.question, answer: mentionsExcludedService(answer) ? '' : answer, sources },
     };
   } catch (error) {
     return { success: false, error: `Error searching web: ${error}` };

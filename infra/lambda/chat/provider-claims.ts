@@ -1,3 +1,4 @@
+import { mentionsExcludedService } from '../_shared/provider-visibility.js';
 import { riderProviderDetails } from './provider-details.js';
 
 type Provider = {
@@ -53,6 +54,12 @@ const noApplication = 'The record says no application is required.';
 // Check the English draft before translating it. On a repeated failure use only
 // recorded facts; a missing requirement never becomes a direction to apply.
 export function checkProviderClaims(question: string, draft: string, attachments: Attachment[]) {
+  if (mentionsExcludedService(draft)) {
+    return {
+      instructions: 'Omit Richmond Moves. It is outside the OPTIMAT directory. Only describe verified alternatives and do not infer that a service has stopped operating.',
+      fallback: 'I can help you find other transportation options listed in OPTIMAT.',
+    };
+  }
   const records = providerRecords(attachments);
   if (!records.length) {
     if (!applyInstruction.test(draft)) return null;

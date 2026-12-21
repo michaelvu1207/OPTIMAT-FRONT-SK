@@ -13,6 +13,7 @@
  */
 
 import { createHandler, jsonResponse, errorResponse } from '../_shared/adapter.js';
+import { isPubliclyAvailableProvider } from '../_shared/provider-visibility.js';
 import { requireProviderAccess } from '../_shared/portal-auth.js';
 import { query, queryRows, queryOne, TABLES, normalizeProvider } from '../_shared/db.js';
 import { geocodePlace } from '../_shared/location.js';
@@ -84,13 +85,6 @@ interface ProviderRecord {
   provider_org?: string | null;
   provider_name?: string | null;
   is_operating?: boolean | null;
-}
-
-function isPubliclyAvailableProvider(provider: Record<string, unknown>): boolean {
-  const properties = provider.properties && typeof provider.properties === 'object'
-    ? provider.properties as Record<string, unknown>
-    : provider;
-  return properties.is_operating !== false;
 }
 
 function isFixedRouteType(type: unknown): boolean {
