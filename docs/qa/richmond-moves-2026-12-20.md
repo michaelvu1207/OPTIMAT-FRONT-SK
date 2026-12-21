@@ -20,4 +20,12 @@ checks English drafts before translation. Existing messages are unchanged.
 
 ## Release
 
-Local tests passed. Production rollout and public checks pending.
+Deployed 9ab09fb to the production providers and chat Lambdas on December 20,
+2026 (Pacific). Verified revision IDs before updating, kept both rollback
+packages and confirmed both active code hashes against the local zip files.
+
+The public list went from 31 to 30. Only 5029 disappeared. The other 30
+records matched their pre-release hashes. Detail 5029 returned 404, the zone
+endpoint returned no geometry, and exact search was empty. Richmond search
+returned only 3014 and its detail was available. The separate GeoJSON endpoint
+still returned 29 features, including 3014. No live model turn was sent.
