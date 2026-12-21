@@ -1,5 +1,6 @@
 <script>
   import { t, riderLanguage } from '$lib/riderLanguage';
+  import { riderDirection } from '../../infra/lambda/_shared/rider-language';
   import { onMount } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { derived } from 'svelte/store';
@@ -95,7 +96,7 @@
   export let active = true;
   $: if (mounted) {
     document.documentElement.lang = active ? $riderLanguage : 'en';
-    document.documentElement.dir = active && $riderLanguage === 'fa' ? 'rtl' : 'ltr';
+    document.documentElement.dir = active ? riderDirection($riderLanguage) : 'ltr';
   }
 
   onMount(() => {

@@ -125,6 +125,7 @@
   {id}
   bind:this={input}
   bind:value
+  dir="auto"
   maxlength="500"
   required
   autocomplete="off"
@@ -152,8 +153,8 @@
         onmousedown={(event) => event.preventDefault()}
         onclick={() => choose(suggestion)}
       >
-        {#if suggestion.name !== suggestion.address}<span class="font-medium">{suggestion.name}</span>{/if}
-        <span>{suggestion.address}</span>
+        {#if suggestion.name !== suggestion.address}<span class="font-medium"><bdi>{suggestion.name}</bdi></span>{/if}
+        <span><bdi>{suggestion.address}</bdi></span>
       </li>
     {/each}
   </ul>

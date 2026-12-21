@@ -2240,7 +2240,7 @@
                   {#each starterOptions as option (option.label)}
                     <button
                       type="button"
-                      class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-left text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
+                      class="min-h-11 rounded-lg border border-primary bg-background px-3 py-2 text-start text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
                       disabled={loading || !serverOnline || initializing || !conversationId || composerNeedsForm}
                       onclick={() => option.opensTripForm ? openTripForm() : handleSubmit(option.message, {}, $riderLanguage === 'en' ? '' : $t(option.label))}
                     >{$t(option.label)}</button>
@@ -2394,11 +2394,11 @@
                     <div class="rounded-lg border border-border bg-background p-3 text-sm">
                       {#if ageChoices?.options?.length}
                         <p class="font-semibold">{$t("Choose your age range")}</p>
-                        <p>{ageChoices.options.map(option => option.label).join(' · ')}</p>
+                        <p>{ageChoices.options.map(option => $t(option.label)).join(' · ')}</p>
                       {/if}
                       {#each binaryChoices?.questions || [] as question (question.id)}
                         <p class="mt-2 font-semibold">{questionLabel(question, $riderLanguage, $t)}</p>
-                        <p>{(binaryChoices.options || []).map(option => option.label).join(' · ')}</p>
+                        <p>{(binaryChoices.options || []).map(option => $t(option.label)).join(' · ')}</p>
                       {/each}
                     </div>
                   {/if}
@@ -2417,10 +2417,10 @@
                         {#each addressPlaces as place (addressChoiceKey(place))}
                           <div class="rounded-md bg-muted/60 p-3 text-sm text-foreground" data-address-choice={place.address}>
                             {#if place.name && place.name !== place.address}
-                              <div class="font-semibold break-words">{place.name}</div>
+                              <div class="font-semibold break-words"><bdi>{place.name}</bdi></div>
                             {/if}
-                            <div class="break-words">{place.address}</div>
-                            {#if place.building}<div class="mt-1">{place.building}</div>{/if}
+                            <div class="break-words"><bdi>{place.address}</bdi></div>
+                            {#if place.building}<div class="mt-1"><bdi>{place.building}</bdi></div>{/if}
                             {#if place.verificationStatus === 'official' && place.sourceUrl}
                               <a class="mt-2 inline-block text-primary underline" href={place.sourceUrl} target="_blank" rel="noopener noreferrer">{$t("Official address source — please confirm")}</a>
                             {/if}
@@ -2466,7 +2466,7 @@
                             <option value="destination">{$t("Destination")}</option>
                           </select>
                           <label class="font-medium" for={`manual-address-${message.id}`}>{$t("Full street address and city")}</label>
-                          <input id={`manual-address-${message.id}`} class="min-h-11 w-full rounded border border-border bg-background px-3 text-foreground" bind:value={manualAddress} required placeholder="Street number, street name, city, state" />
+                          <input id={`manual-address-${message.id}`} class="min-h-11 w-full rounded border border-border bg-background px-3 text-foreground" bind:value={manualAddress} dir="auto" required />
                           <button type="submit" class="min-h-11 self-start rounded-lg border border-primary px-3 py-2 font-medium text-foreground disabled:opacity-60" disabled={loading || !serverOnline || !manualAddress.trim()}>{$t("Confirm address")}</button>
                         </form>
                       {/if}
@@ -2672,6 +2672,7 @@
             id="chat-question"
             bind:this={messageInputElement}
             bind:value={userInput}
+            dir="auto"
             placeholder={$t(serverOnline ? messageSuggestion : "Chat unavailable")}
             class="min-w-0 w-full resize-none rounded-lg border-2 border-primary/60 bg-background px-3 py-2 text-base shadow-sm placeholder:text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[60px] max-h-[120px]"
             disabled={!serverOnline || initializing}
@@ -3193,7 +3194,7 @@
     .chat-markdown :global(ol) {
       margin-top: 0.75em;
       margin-bottom: 0.75em;
-      padding-left: 1.5em;
+      padding-inline-start: 1.5em;
     }
 
     .chat-markdown :global(li) {
@@ -3264,8 +3265,8 @@
     }
 
     .chat-markdown :global(blockquote) {
-      border-left: 3px solid rgba(168, 85, 247, 0.4);
-      padding-left: 1em;
+      border-inline-start: 3px solid rgba(168, 85, 247, 0.4);
+      padding-inline-start: 1em;
       margin: 0.75em 0;
       color: inherit;
     }

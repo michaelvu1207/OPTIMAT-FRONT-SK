@@ -13,6 +13,7 @@
   let popup: HTMLDivElement | null = $state(null);
   let trigger: HTMLButtonElement | null = $state(null);
   let restoreFocus = true;
+  let dayFormat = $derived(new Intl.NumberFormat($riderLanguage));
   const minDate = parseDate('0100-01-01');
   const maxDate = parseDate('9999-12-31');
   const monthButton = 'grid min-h-11 min-w-11 place-items-center rounded-md border border-border hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50';
@@ -73,6 +74,7 @@
             </Calendar.NextButton>
           </Calendar.Header>
           {#each months as month (month.value.toString())}
+            <!-- The installed calendar handles Left and Right in chronological LTR order. -->
             <Calendar.Grid dir="ltr" class="mt-1 w-full table-fixed text-center">
               <Calendar.GridHead>
                 <Calendar.GridRow>
@@ -89,7 +91,7 @@
                         <Calendar.Day>
                           {#snippet child({ props, disabled: dayDisabled })}
                             <button {...props} type="button" disabled={dayDisabled} class="grid min-h-11 w-full cursor-pointer place-items-center rounded-md text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary data-[disabled]:cursor-default data-[disabled]:opacity-40 data-[selected]:bg-primary data-[selected]:text-primary-foreground">
-                              {day.day}
+                              {dayFormat.format(day.day)}
                             </button>
                           {/snippet}
                         </Calendar.Day>

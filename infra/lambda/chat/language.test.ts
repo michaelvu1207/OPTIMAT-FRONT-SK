@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
-import { isRiderLanguage, languages, riderText, type RiderLanguage } from '../_shared/rider-language.js';
+import { isRiderLanguage, languages, riderDirection, riderText, type RiderLanguage } from '../_shared/rider-language.js';
 import { localizeReply, translateLines } from './language.js';
 
 const client = new BedrockRuntimeClient({});
@@ -19,7 +20,7 @@ test('Tagalog eligibility uses the passenger role and preserves a provider name 
 });
 
 test('supported locales have distinct Simplified and Traditional Chinese and known safety copy', () => {
-  assert.equal(Object.keys(languages).length, 7);
+  assert.equal(Object.keys(languages).length, 10);
   assert.equal(isRiderLanguage('toString'), false);
   assert.equal(isRiderLanguage('zh'), false);
   for (const language of Object.keys(languages) as RiderLanguage[]) {
@@ -27,6 +28,23 @@ test('supported locales have distinct Simplified and Traditional Chinese and kno
     if (language !== 'en') assert.notEqual(riderText(language, 'You may qualify'), 'You may qualify');
   }
   assert.notEqual(riderText('zh-Hans','Would rather not say'), riderText('zh-Hant','Would rather not say'));
+});
+
+test('the new rider catalogs cover all existing labels and keep interpolation markers', () => {
+  const catalog = (locale: string): Record<string, string> => JSON.parse(readFileSync(
+    new URL(`../_shared/locales/${locale}.json`, import.meta.url), 'utf8',
+  ));
+  const keys = Object.keys(catalog('es')).sort();
+  for (const language of ['ko', 'ru', 'ar'] as const) {
+    assert.deepEqual(Object.keys(catalog(language)).sort(), keys);
+    for (const key of keys) {
+      const value = riderText(language, key);
+      assert.notEqual(value, key, `${language}: ${key}`);
+      assert.deepEqual(value.match(/\{\w+\}/g)?.sort(), key.match(/\{\w+\}/g)?.sort());
+    }
+    assert.equal(riderDirection(language), language === 'ar' ? 'rtl' : 'ltr');
+  }
+  assert.equal(riderDirection('fa'), 'rtl');
 });
 
 test('translation protects fares, names, phones and official URLs and rejects a changed amount', async t => {

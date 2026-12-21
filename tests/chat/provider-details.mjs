@@ -82,6 +82,15 @@ try {
     await card.getByText('With curb-to-curb service, the driver picks you up and drops you off at the curb.', { exact: true }).waitFor();
     assert.match(await card.textContent(), /provider’s certification requirement/);
     assert.doesNotMatch(await card.textContent(), /ada_paratransit_eligible/);
+    if (viewport.width === 320) {
+      await page.locator('.chat-layout select').first().selectOption('ar');
+      const arabic = page.getByRole('region', { name: 'عرض تفاصيل مقدّم الخدمة: Mobility Matters', exact: true }).first();
+      await arabic.waitFor();
+      const phones = arabic.locator('a[href="tel:9252846161"] bdi[dir="ltr"]');
+      assert.deepEqual(await phones.allTextContents(), ['(925) 284-6161', '(925) 284-6161']);
+      await arabic.getByRole('region', { name: 'قبل رحلتك الأولى: Mobility Matters', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    }
     console.log(`PASS ${viewport.width}: readable details, phone/email/website links, application and hours, legacy and multiple records, no metadata or raw JSON`);
     await page.close();
   }

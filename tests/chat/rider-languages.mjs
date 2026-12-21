@@ -4,7 +4,8 @@ import { chromium } from 'playwright';
 
 const base = new URL(process.argv[2] || 'http://127.0.0.1:43111/');
 const browser = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge'});
-const locales = ['en', 'es', 'zh-Hans', 'zh-Hant', 'vi', 'tl', 'fa'];
+const locales = ['en', 'es', 'zh-Hans', 'zh-Hant', 'vi', 'tl', 'fa', 'ko', 'ru', 'ar'];
+const rtl = new Set(['fa', 'ar']);
 const catalog = Object.fromEntries(locales.map(locale => [locale, locale === 'en' ? {} : JSON.parse(readFileSync(
   new URL('../../infra/lambda/_shared/locales/' + locale + '.json', import.meta.url), 'utf8'))]));
 const label = (lang, english) => catalog[lang][english] ?? english;
@@ -30,7 +31,11 @@ try {
     await welcome.waitFor({timeout:12000}).catch(async error => {
       throw new Error([error.message, ...errors, (await page.locator('body').innerText()).slice(0,500)].join('\n'));
     });
-    assert.equal(await welcome.locator('select option').count(), 7);
+    assert.equal(await welcome.locator('select option').count(), locales.length);
+    await welcome.locator('select').selectOption('ar');
+    assert.equal(await welcome.getAttribute('lang'), 'ar');
+    assert.equal(await welcome.getAttribute('dir'), 'rtl');
+    await welcome.getByRole('heading', {name: label('ar', 'Welcome to OPTIMAT')}).waitFor();
     await welcome.locator('select').selectOption('zh-Hant');
     await welcome.getByRole('button', {name: '開始使用'}).click();
     const input = page.locator('#chat-question');
@@ -46,16 +51,24 @@ try {
       });
       await page.waitForFunction(() => document.querySelector('.page-shell').getBoundingClientRect().height === 348);
     }
+    const brand = page.locator('.brand-button');
+    const brandMenu = page.locator('.brand-button + div');
     for (const locale of locales) {
       const picker = page.locator('.chat-layout select').first();
       await picker.selectOption(locale);
       assert.equal(await page.locator('html').getAttribute('lang'), locale);
-      assert.equal(await page.locator('html').getAttribute('dir'), locale === 'fa' ? 'rtl' : 'ltr');
+      assert.equal(await page.locator('html').getAttribute('dir'), rtl.has(locale) ? 'rtl' : 'ltr');
       assert.equal(await page.locator('#trip-pickup').inputValue(), 'Walnut Creek');
       assert.equal(await page.locator('#trip-destination').inputValue(), 'Concord');
       assert.equal(await input.inputValue(), 'draft');
       assert.equal(await page.getByRole('button', {name: label(locale, 'Send trip details')}).count(), 1);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      if (phone && locale === 'ar') {
+        await brand.click();
+        const menu = await brandMenu.boundingBox();
+        assert.ok(menu && menu.x >= 0 && menu.x + menu.width <= width + 1, 'Arabic navigation fits the viewport');
+        await brand.click();
+      }
       if (phone) {
         const history = await page.locator('.chat-messages').boundingBox();
         assert.ok(history.height >= 80, locale + ': history height ' + history.height);
@@ -68,8 +81,8 @@ try {
         console.log(locale + ' keyboard open: ' + history.height + 'px of history');
       }
     }
-    await page.getByRole('button', {name: label('fa', 'Send trip details')}).click();
-    await page.getByText(label('fa', 'Please confirm ride details.'), {exact:true}).waitFor();
+    await page.getByRole('button', {name: label('ar', 'Send trip details')}).click();
+    await page.getByText(label('ar', 'Please confirm ride details.'), {exact:true}).waitFor();
     assert.deepEqual(sent[0].trip_locations,{pickup:'Walnut Creek',destination:'Concord'});
     for (const locale of locales) {
       await page.locator('.chat-layout select').first().selectOption(locale);
@@ -85,14 +98,14 @@ try {
       assert.equal(sent.at(-1).language,locale);
       assert.equal(sent.at(-1).message,label(locale,'Your question'));
     }
-    await page.getByRole('button', {name: label('fa', 'New Chat'), exact: true}).click();
+    await page.getByRole('button', {name: label('ar', 'New Chat'), exact: true}).click();
     await page.waitForFunction(() => !document.querySelector('#chat-question')?.disabled);
-    assert.equal(await page.locator('.chat-layout select').first().inputValue(), 'fa');
-    assert.equal(await page.getByText(label('fa', 'Please confirm ride details.'), {exact: true}).count(), 0);
+    assert.equal(await page.locator('.chat-layout select').first().inputValue(), 'ar');
+    assert.equal(await page.getByText(label('ar', 'Please confirm ride details.'), {exact: true}).count(), 0);
     await page.reload();
-    assert.equal(await page.locator('dialog[open] select').inputValue(), 'fa');
+    assert.equal(await page.locator('dialog[open] select').inputValue(), 'ar');
     assert.deepEqual(errors, []);
     await page.close();
-    console.log('PASS ' + width + 'px: seven languages, preserved draft and locations, RTL, localized requests, persisted preference');
+    console.log('PASS ' + width + 'px: ten languages, preserved draft and locations, RTL, localized requests, persisted preference');
   }
 } finally { await browser.close(); }

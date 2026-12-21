@@ -119,7 +119,7 @@
       </button>
 
       {#if brandOpen}
-        <div class="absolute left-0 top-full z-[1300] mt-1 w-56 overflow-hidden rounded-md border border-border/70 bg-card shadow-lg">
+        <div class="absolute start-0 top-full z-[1300] mt-1 w-56 overflow-hidden rounded-md border border-border/70 bg-card shadow-lg">
           {#each brandOptions as option}
             <button
               class={`flex w-full items-center justify-between px-3 py-2 text-xs transition

@@ -115,7 +115,7 @@
 </script>
 
 <article
-  class="my-2 rounded-lg border p-3 text-left transition {
+  class="my-2 rounded-lg border p-3 text-start transition {
     qualified
       ? (selected ? 'border-primary bg-primary/5 ring-1 ring-primary/40' : 'border-border/70 bg-background/80 hover:border-border')
       : (selected ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-400/40 dark:bg-amber-950/30' : 'border-amber-200 bg-amber-50/50 dark:border-amber-900 dark:bg-amber-950/20')
@@ -127,7 +127,7 @@
     <div class="flex min-w-0 items-center gap-2">
       <span class="shrink-0 text-base">{typeIcon(provider?.provider_type)}</span>
       <div class="min-w-0">
-        <div class="break-words text-sm font-semibold text-foreground">{name}</div>
+        <div class="break-words text-sm font-semibold text-foreground"><bdi>{name}</bdi></div>
         {#if name === guide.oneSeat.label}<p class="text-sm">{$t("A direct trip with no transfers.")}</p>{/if}
         {#if provider?.routing_type}
           <div class="text-sm text-foreground">{$t(riderRoutingDescription(provider.routing_type))}</div>
@@ -135,9 +135,9 @@
       </div>
     </div>
     {#if !fixedRoute && qualified}
-      <span class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-800">{$t("You may qualify")}</span>
+      <span class="max-w-[55%] rounded-full bg-emerald-100 px-2 py-0.5 text-sm font-medium text-emerald-800">{$t("You may qualify")}</span>
     {:else if !fixedRoute}
-      <span class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">{$t("Confirm eligibility")}</span>
+      <span class="max-w-[55%] rounded-full bg-amber-100 px-2 py-0.5 text-sm font-medium text-amber-800">{$t("Confirm eligibility")}</span>
     {/if}
   </div>
 

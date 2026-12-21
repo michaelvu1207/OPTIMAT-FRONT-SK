@@ -736,3 +736,40 @@ test('multilingual chat validates locale, preserves explicit refusal and keeps s
   assert.equal(stored().pickup_unconfirmed,true);
   assert.equal(stored().destination_verification.status,'pending');
 });
+
+test('Korean, Russian and Arabic free text goes through both directions of translation', async t => {
+  mockStatefulConversation(t);
+  const cases = [
+    { language: 'ko', target: '한국어', message: 'LINK 이용 요금은 얼마인가요?', localized: 'LINK에 문의하여 편도 한 사람당 ⟦1⟧ 요금을 확인하세요. 전화: ⟦2⟧.' },
+    { language: 'ru', target: 'Русский', message: 'Сколько стоит поездка с LINK?', localized: 'Уточните у LINK стоимость поездки: ⟦1⟧ с человека в одну сторону. Телефон: ⟦2⟧.' },
+    { language: 'ar', target: 'plain Modern Standard Arabic', message: 'كم تبلغ تكلفة الرحلة مع LINK؟', localized: 'تحقّق من تكلفة الرحلة مع LINK: ⟦1⟧ للشخص في رحلة ذهاب فقط. الهاتف: ⟦2⟧.' },
+  ];
+  const englishQuestion = 'What is the fare for LINK?';
+  const answer = 'Confirm the fare of $3.25 for one person on a one-way trip with LINK. Call 925-111-2222.';
+  const response = (text: string) => ({ stopReason: 'end_turn', output: { message: { content: [{ text }] } } });
+  const model = t.mock.method(BedrockRuntimeClient.prototype, 'send', (async (command: any) => {
+    const system = command.input.system[0].text as string;
+    const text = command.input.messages.at(-1).content[0].text;
+    if (system.startsWith('Translate each string in the supplied JSON array into English.')) {
+      assert.ok(cases.some(item => JSON.stringify([item.message]) === text));
+      return response(JSON.stringify([englishQuestion]));
+    }
+    if (system.startsWith('Translate each string')) {
+      const scenario = cases.find(item => system.startsWith(`Translate each string in the supplied JSON array into ${item.target}.`));
+      assert.ok(scenario);
+      assert.deepEqual(JSON.parse(text), ['Confirm the fare of ⟦1⟧ for one person on a one-way trip with LINK. Call ⟦2⟧.']);
+      return response(JSON.stringify([scenario.localized]));
+    }
+    assert.equal(text, englishQuestion);
+    return response(answer);
+  }) as any);
+  for (const scenario of cases) {
+    const result = await handler({
+      requestContext: { http: { method: 'POST' } }, rawPath: '/chat', headers: {},
+      body: JSON.stringify({ conversation_id: 'local-test', language: scenario.language, message: scenario.message }),
+    } as any) as { statusCode: number; body: string };
+    assert.equal(result.statusCode, 200);
+    assert.equal(JSON.parse(result.body).message, scenario.localized.replace('⟦1⟧', () => '$3.25').replace('⟦2⟧', '925-111-2222'));
+  }
+  assert.equal(model.mock.callCount(), 9);
+});

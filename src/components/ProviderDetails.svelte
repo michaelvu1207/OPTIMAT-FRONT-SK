@@ -86,22 +86,24 @@
   {@const timelineProvider = timelineEntry(provider)}
   {@const timeline = providerTimeline(timelineProvider)}
   {@const showFirstRideContact = !timeline.fixedRoute && timeline.required !== false && Boolean(timeline.sourceUrl || number)}
-  <section class="min-w-0 rounded-lg border border-border bg-background p-3 text-sm text-foreground" aria-label={`Service details for ${name}`} data-provider-details>
-    <h3 class="text-base font-semibold break-words">{name}</h3>
+  <section class="min-w-0 rounded-lg border border-border bg-background p-3 text-sm text-foreground"
+    aria-label={$riderLanguage === 'en' ? `Service details for ${name}` : `${$t('View provider details')}: ${name}`} data-provider-details>
+    <h3 class="text-base font-semibold break-words"><bdi>{name}</bdi></h3>
     {#if name === guide.oneSeat.label}<p class="mt-1">{$t("A direct trip with no transfers.")}</p>{/if}
     {#if text(provider.routing_type)}<p class="mt-1">{$t(riderRoutingDescription(provider.routing_type))}</p>{/if}
     <div class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
-      {#if number}<a class="font-semibold text-primary underline" href={`tel:${number.replace(/[^\d+]/g, '')}`}>{$t("Call")} {number}</a>{/if}
+      {#if number}<a class="font-semibold text-primary underline" href={`tel:${number.replace(/[^\d+]/g, '')}`}>{$t("Call")} <bdi dir="ltr">{number}</bdi></a>{/if}
       {#if url}<a class="text-primary underline" href={url} target="_blank" rel="noopener noreferrer">{$t("Provider website")}</a>{/if}
     </div>
     {#if showFirstRideContact}
-      <section class="mt-3 rounded-lg border border-primary/30 bg-primary/5 p-3" aria-label={`Before your first ride with ${name}`} data-first-ride-contact>
+      <section class="mt-3 rounded-lg border border-primary/30 bg-primary/5 p-3"
+        aria-label={$riderLanguage === 'en' ? `Before your first ride with ${name}` : `${$t('Before your first ride')}: ${name}`} data-first-ride-contact>
         <h4 class="font-semibold">{$t("Before your first ride")}</h4>
         <p class="mt-1">{$t("Confirm application or enrollment steps with the provider.")}</p>
         {#if timeline.sourceUrl}
           <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={timeline.sourceUrl} target="_blank" rel="noopener noreferrer"><span>{$t("View application information")}<span class="sr-only"> {$t("(opens in a new tab)")}</span></span></a>
         {:else if number}
-          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={`tel:${number.replace(/[^\d+]/g, '')}`}>{$t("Call")} {number} {$t("about getting started")}</a>
+          <a class="mt-2 inline-flex min-h-11 max-w-full items-center rounded-md border border-primary px-3 py-2 font-semibold text-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" href={`tel:${number.replace(/[^\d+]/g, '')}`}><span>{$t("Call")} <bdi dir="ltr">{number}</bdi> {$t("about getting started")}</span></a>
         {/if}
       </section>
     {/if}

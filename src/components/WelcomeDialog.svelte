@@ -1,6 +1,7 @@
 <script>
   import RiderLanguageSelect from './RiderLanguageSelect.svelte';
-  import { t } from '$lib/riderLanguage';
+  import { riderLanguage, t } from '$lib/riderLanguage';
+  import { riderDirection } from '../../infra/lambda/_shared/rider-language';
   /**
    * What OPTIMAT is, shown once when the page loads.
    *
@@ -30,13 +31,15 @@
 
 <dialog
   bind:this={dialogElement}
+  lang={$riderLanguage}
+  dir={riderDirection($riderLanguage)}
   class="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-hidden rounded-xl border border-border bg-card p-0 text-foreground shadow-xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
   aria-labelledby="welcome-title"
   on:cancel|preventDefault={close}
   on:keydown={containDialogTab}
 >
   <div class="flex max-h-[calc(100dvh-2rem)] flex-col">
-    <div class="relative shrink-0 px-5 pb-3 pt-5 pr-14">
+    <div class="relative shrink-0 ps-5 pe-14 pb-3 pt-5">
       <RiderLanguageSelect />
       <h2 id="welcome-title" class="text-lg font-semibold">{$t("Welcome to OPTIMAT")}</h2>
       <button type="button" class="absolute end-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-md hover:bg-muted" aria-label={$t("Close welcome dialog")} on:click={close}><span aria-hidden="true">✕</span></button>
